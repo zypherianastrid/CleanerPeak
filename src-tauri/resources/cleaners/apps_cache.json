@@ -1,0 +1,67 @@
+{
+  "definitions": [
+    {
+      "id": "app_discord_cache",
+      "name": "Discord cache",
+      "description": "Cached media, avatars, and GPU shader files from Discord",
+      "scope": "app_cache",
+      "risk": "safe",
+      "platforms": ["windows"],
+      "enabled_by_default": true,
+      "targets": [
+        { "path": "%APPDATA%\\discord\\Cache", "recursive": true },
+        { "path": "%APPDATA%\\discord\\Code Cache", "recursive": true },
+        { "path": "%APPDATA%\\discord\\GPUCache", "recursive": true }
+      ]
+    },
+    {
+      "id": "app_vscode_cache",
+      "name": "VS Code cache",
+      "description": "Editor workspace cache, extension logs, and GPU cache",
+      "scope": "app_cache",
+      "risk": "safe",
+      "platforms": ["windows"],
+      "enabled_by_default": true,
+      "targets": [
+        { "path": "%APPDATA%\\Code\\Cache", "recursive": true },
+        { "path": "%APPDATA%\\Code\\CachedData", "recursive": true },
+        { "path": "%APPDATA%\\Code\\logs", "recursive": true, "min_age_days": 7 }
+      ]
+    },
+    {
+      "id": "app_spotify_cache",
+      "name": "Spotify cache",
+      "description": "Offline audio segment cache and album art storage",
+      "scope": "app_cache",
+      "risk": "safe",
+      "platforms": ["windows"],
+      "enabled_by_default": false,
+      "targets": [
+        { "path": "%LOCALAPPDATA%\\Spotify\\Storage", "recursive": true, "min_age_days": 7 }
+      ]
+    },
+    {
+      "id": "app_steam_cache",
+      "name": "Steam HTML & shader cache",
+      "description": "Steam embedded browser cache and temporary download logs",
+      "scope": "app_cache",
+      "risk": "safe",
+      "platforms": ["windows"],
+      "enabled_by_default": true,
+      "targets": [{ "path": "%LOCALAPPDATA%\\Steam\\htmlcache", "recursive": true }]
+    },
+    {
+      "id": "app_adobe_cache",
+      "name": "Adobe media & app cache",
+      "description": "Adobe Media Cache Files and Creative Cloud temporary assets",
+      "scope": "app_cache",
+      "risk": "safe",
+      "platforms": ["windows"],
+      "enabled_by_default": true,
+      "targets": [
+        { "path": "%APPDATA%\\Adobe\\Common\\Media Cache Files", "recursive": true },
+        { "path": "%APPDATA%\\Adobe\\Common\\Media Cache", "recursive": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+pub mod cleaner_defs;
+pub mod disk_analyzer;
+pub mod duplicates;
+pub mod health;
+pub mod monitor;
+pub mod optimizer;
+pub mod platform;
+pub mod privacy;
+pub mod quarantine;
+pub mod registry;
+pub mod safety;
+pub mod scanner;
+pub mod shredder;

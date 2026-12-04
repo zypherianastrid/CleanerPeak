@@ -1,0 +1,104 @@
+[[definitions]]
+id = "win_temp"
+name = "Windows temp files"
+description = "Temporary files created by Windows and installers"
+scope = "system_junk"
+risk = "safe"
+platforms = ["windows"]
+enabled_by_default = true
+
+[[definitions.targets]]
+path = "%TEMP%"
+recursive = true
+min_age_days = 0
+
+[[definitions.targets]]
+path = "%WINDIR%\\Temp"
+recursive = true
+min_age_days = 1
+
+[[definitions]]
+id = "sys_cache"
+name = "System cache"
+description = "Thumbnail caches, shader caches, and font caches"
+scope = "system_junk"
+risk = "safe"
+platforms = ["windows"]
+enabled_by_default = true
+
+[[definitions.targets]]
+path = "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer"
+globs = ["thumbcache_*.db", "iconcache_*.db"]
+recursive = false
+
+[[definitions.targets]]
+path = "%LOCALAPPDATA%\\D3DSCache"
+recursive = true
+
+[[definitions]]
+id = "win_update"
+name = "Windows Update cache"
+description = "Downloaded Windows Update installation packages"
+scope = "system_junk"
+risk = "moderate"
+platforms = ["windows"]
+enabled_by_default = true
+
+[[definitions.targets]]
+path = "%WINDIR%\\SoftwareDistribution\\Download"
+recursive = true
+min_age_days = 3
+
+[[definitions]]
+id = "logs_dumps"
+name = "Log files and memory dumps"
+description = "Crash minidumps, diagnostic reports, and system logs"
+scope = "system_junk"
+risk = "safe"
+platforms = ["windows"]
+enabled_by_default = true
+
+[[definitions.targets]]
+path = "%LOCALAPPDATA%\\CrashDumps"
+extensions = ["dmp"]
+recursive = true
+
+[[definitions.targets]]
+path = "%WINDIR%\\Minidump"
+extensions = ["dmp"]
+recursive = true
+
+[[definitions.targets]]
+path = "%WINDIR%\\Logs"
+extensions = ["log", "etl"]
+recursive = true
+min_age_days = 7
+
+[[definitions]]
+id = "prefetch"
+name = "Windows Prefetch"
+description = "Legacy application launch prefetch hints"
+scope = "system_junk"
+risk = "moderate"
+platforms = ["windows"]
+enabled_by_default = false
+
+[[definitions.targets]]
+path = "%WINDIR%\\Prefetch"
+extensions = ["pf"]
+recursive = false
+min_age_days = 14
+
+[[definitions]]
+id = "unix_tmp"
+name = "System temporary files"
+description = "User cache and temporary files"
+scope = "system_junk"
+risk = "safe"
+platforms = ["linux", "macos"]
+enabled_by_default = true
+
+[[definitions.targets]]
+path = "~/.cache"
+recursive = true
+min_age_days = 7

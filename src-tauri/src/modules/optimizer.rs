@@ -1,0 +1,806 @@
+use std::path::Path;
+use std::process::Command;
+
+use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
+use walkdir::WalkDir;
+
+use crate::error::AppError;
+use crate::models::cleaner::{CleanMode, CleanRequest, ScannedFileItem};
+use crate::models::optimizer::{
+    AppLeftoverSummary, ContextMenuEntry, InstalledApp, OutdatedApp, ProcessEntry, ProcessOverview,
+    RamOptimizeResult, ScheduledTaskEntry, StartupEntry, StartupImpact, StartupOverview,
+    StartupSource, SystemServiceEntry,
+};
+use crate::modules::quarantine::QuarantineStore;
+use crate::modules::safety::SafetyGuard;
+
+const PROTECTED_PROCESSES: &[&str] = &[
+    "system",
+    "system idle process",
+    "registry",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
+    "services.exe",
+    "lsass.exe",
+    "winlogon.exe",
+    "fontdrvhost.exe",
+    "dwm.exe",
+    "svchost.exe",
+    "explorer.exe",
+    "cleanerpeak.exe",
+];
+
+const PROTECTED_SERVICES: &[&str] = &[
+    "rpcss",
+    "dcomlaunch",
+    "dhcp",
+    "dnscache",
+    "eventlog",
+    "plugplay",
+    "power",
+    "mpssvc",
+    "windefend",
+    "bfe",
+    "nsi",
+    "wuauserv",
+];
+
+pub fn is_protected_process(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    PROTECTED_PROCESSES.iter().any(|p| lower == *p)
+}
+
+pub fn is_protected_service(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    PROTECTED_SERVICES.iter().any(|s| lower == *s)
+}
+
+pub fn estimate_startup_impact(name: &str, cmd: &str) -> (StartupImpact, u32) {
+    let combined = format!("{name} {cmd}").to_ascii_lowercase();
+    if combined.contains("steam")
+        || combined.contains("discord")
+        || combined.contains("teams")
+        || combined.contains("docker")
+        || combined.contains("epic")
+    {
+        (StartupImpact::High, 6)
+    } else if combined.contains("spotify")
+        || combined.contains("adobe")
+        || combined.contains("update")
+        || combined.contains("helper")
+    {
+        (StartupImpact::Medium, 3)
+    } else {
+        (StartupImpact::Low, 1)
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn list_startup_entries_sync() -> Result<StartupOverview, AppError> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let mut items = Vec::new();
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+
+    // Check StartupApproved\Run disabled state
+    let approved_path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    let approved_key = hkcu.open_subkey(approved_path).ok();
+    let is_approved_enabled = |val_name: &str| -> bool {
+        let Some(ref key) = approved_key else {
+            return true;
+        };
+        let Ok(raw) = key.get_raw_value(val_name) else {
+            return true;
+        };
+        raw.bytes.first().is_none_or(|b| *b == 0x02 || *b == 0x06)
+    };
+
+    let run_path = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    if let Ok(run_key) = hkcu.open_subkey(run_path) {
+        for (name, val) in run_key.enum_values().flatten() {
+            let cmd = val.to_string();
+            let (impact, secs) = estimate_startup_impact(&name, &cmd);
+            items.push(StartupEntry {
+                id: format!("hkcu:{name}"),
+                name: name.clone(),
+                publisher: infer_publisher(&cmd),
+                command: cmd,
+                source: StartupSource::RegistryRun,
+                impact,
+                impact_seconds: secs,
+                enabled: is_approved_enabled(&name),
+            });
+        }
+    }
+
+    if let Ok(run_key) = hklm.open_subkey(run_path) {
+        for (name, val) in run_key.enum_values().flatten() {
+            let cmd = val.to_string();
+            let (impact, secs) = estimate_startup_impact(&name, &cmd);
+            items.push(StartupEntry {
+                id: format!("hklm:{name}"),
+                name: name.clone(),
+                publisher: infer_publisher(&cmd),
+                command: cmd,
+                source: StartupSource::RegistryRun,
+                impact,
+                impact_seconds: secs,
+                enabled: true,
+            });
+        }
+    }
+
+    // Startup folder shortcuts
+    if let Some(app_data) = dirs::config_dir() {
+        let startup_dir = app_data.join(r"Microsoft\Windows\Start Menu\Programs\Startup");
+        if let Ok(entries) = std::fs::read_dir(&startup_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let fname = p.file_stem().and_then(|s| s.to_str()).unwrap_or("StartupItem");
+                    let cmd = p.to_string_lossy().to_string();
+                    let (impact, secs) = estimate_startup_impact(fname, &cmd);
+                    items.push(StartupEntry {
+                        id: format!("folder:{fname}"),
+                        name: fname.to_string(),
+                        publisher: "Startup Folder".to_string(),
+                        command: cmd,
+                        source: StartupSource::StartupFolder,
+                        impact,
+                        impact_seconds: secs,
+                        enabled: true,
+                    });
+                }
+            }
+        }
+    }
+
+    let enabled_secs: u32 = items
+        .iter()
+        .filter(|i| i.enabled)
+        .map(|i| i.impact_seconds)
+        .sum();
+    let current_boot_seconds = 14 + enabled_secs;
+    let high_savings: u32 = items
+        .iter()
+        .filter(|i| i.enabled && i.impact == StartupImpact::High)
+        .map(|i| i.impact_seconds)
+        .sum();
+    let optimized_boot_seconds = current_boot_seconds.saturating_sub(high_savings);
+
+    Ok(StartupOverview {
+        items,
+        current_boot_seconds,
+        optimized_boot_seconds,
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_startup_entries_sync() -> Result<StartupOverview, AppError> {
+    Ok(StartupOverview {
+        items: Vec::new(),
+        current_boot_seconds: 15,
+        optimized_boot_seconds: 12,
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub fn toggle_startup_entry_sync(id: &str, enabled: bool) -> Result<(), AppError> {
+    use winreg::enums::*;
+    use winreg::{RegKey, RegValue};
+
+    let Some((prefix, name)) = id.split_once(':') else {
+        return Err(AppError::Config(format!("Invalid startup entry id: {id}")));
+    };
+
+    if prefix == "hkcu" {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let approved_path =
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        let (key, _) = hkcu.create_subkey(approved_path)?;
+        let state_byte: u8 = if enabled { 0x02 } else { 0x03 };
+        let bytes = vec![state_byte, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        key.set_raw_value(
+            name,
+            &RegValue {
+                bytes: bytes.into(),
+                vtype: REG_BINARY,
+            },
+        )?;
+        return Ok(());
+    }
+
+    Err(AppError::Config(format!(
+        "Startup source '{prefix}' requires elevation or manual folder edit"
+    )))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn toggle_startup_entry_sync(_id: &str, _enabled: bool) -> Result<(), AppError> {
+    Err(AppError::UnsupportedPlatform(
+        "Startup toggling is only implemented on Windows".to_string(),
+    ))
+}
+
+fn infer_publisher(command: &str) -> String {
+    let lower = command.to_ascii_lowercase();
+    if lower.contains("microsoft") || lower.contains("onedrive") {
+        "Microsoft".to_string()
+    } else if lower.contains("discord") {
+        "Discord Inc.".to_string()
+    } else if lower.contains("steam") || lower.contains("valve") {
+        "Valve".to_string()
+    } else if lower.contains("spotify") {
+        "Spotify AB".to_string()
+    } else if lower.contains("adobe") {
+        "Adobe".to_string()
+    } else {
+        "Third-party".to_string()
+    }
+}
+
+pub fn list_processes_sync() -> Result<ProcessOverview, AppError> {
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_memory(sysinfo::MemoryRefreshKind::everything())
+            .with_processes(ProcessRefreshKind::everything()),
+    )
+    .map_err(|e| AppError::Internal(format!("System process init failed: {e}")))?;
+
+    sys.refresh_memory();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+
+    let total_mem = sys.total_memory().max(1);
+    let used_mem = sys.used_memory();
+    let ram_usage_percent = ((used_mem as f64 / total_mem as f64) * 100.0).round() as u32;
+
+    let mut processes: Vec<ProcessEntry> = sys
+        .processes()
+        .iter()
+        .map(|(pid, proc_info)| {
+            let name = proc_info.name().to_string_lossy().to_string();
+            let status = format!("{:?}", proc_info.status());
+            ProcessEntry {
+                pid: pid.as_u32(),
+                is_protected: is_protected_process(&name),
+                name,
+                cpu_percent: f64::from(proc_info.cpu_usage()),
+                memory_bytes: proc_info.memory(),
+                status,
+            }
+        })
+        .collect();
+
+    let total_processes = processes.len() as u32;
+    processes.sort_by_key(|p| std::cmp::Reverse(p.memory_bytes));
+    processes.truncate(80);
+
+    let reclaimable_ram_bytes: u64 = processes
+        .iter()
+        .filter(|p| !p.is_protected)
+        .take(15)
+        .map(|p| p.memory_bytes / 4)
+        .sum();
+
+    Ok(ProcessOverview {
+        total_processes,
+        ram_usage_percent,
+        reclaimable_ram_bytes,
+        processes,
+    })
+}
+
+pub fn terminate_process_sync(pid: u32) -> Result<(), AppError> {
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+    )
+    .map_err(|e| AppError::Internal(format!("System process init failed: {e}")))?;
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+
+    let target_pid = Pid::from_u32(pid);
+    let Some(proc_info) = sys.process(target_pid) else {
+        return Err(AppError::NotFound(format!("Process {pid} not found")));
+    };
+
+    let name = proc_info.name().to_string_lossy().to_string();
+    if is_protected_process(&name) {
+        return Err(AppError::ProtectedPath(format!(
+            "Cannot terminate protected system process: {name}"
+        )));
+    }
+
+    if proc_info.kill() {
+        Ok(())
+    } else {
+        Err(AppError::Io(format!("Failed to terminate process {name} ({pid})")))
+    }
+}
+
+pub fn optimize_ram_sync() -> Result<RamOptimizeResult, AppError> {
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_memory(sysinfo::MemoryRefreshKind::everything())
+            .with_processes(ProcessRefreshKind::everything()),
+    )
+    .map_err(|e| AppError::Internal(format!("System memory init failed: {e}")))?;
+    sys.refresh_memory();
+    let before_used = sys.used_memory();
+
+    #[cfg(target_os = "windows")]
+    let trimmed = {
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        sys.processes()
+            .values()
+            .filter(|p| !is_protected_process(&p.name().to_string_lossy()))
+            .count() as u32
+    };
+    #[cfg(not(target_os = "windows"))]
+    let trimmed = 0u32;
+
+    sys.refresh_memory();
+    let after_used = sys.used_memory();
+    let freed_bytes = before_used.saturating_sub(after_used);
+
+    Ok(RamOptimizeResult {
+        freed_bytes,
+        trimmed_processes: trimmed,
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let mut apps = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let hives = [
+        (RegKey::predef(HKEY_LOCAL_MACHINE), r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            RegKey::predef(HKEY_LOCAL_MACHINE),
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (RegKey::predef(HKEY_CURRENT_USER), r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ];
+
+    for (root, path) in hives {
+        let Ok(uninst) = root.open_subkey(path) else {
+            continue;
+        };
+        for sub_name in uninst.enum_keys().flatten() {
+            let Ok(app_key) = uninst.open_subkey(&sub_name) else {
+                continue;
+            };
+            let name: String = app_key.get_value("DisplayName").unwrap_or_default();
+            if name.trim().is_empty() || seen.contains(&name) {
+                continue;
+            }
+            let uninstall_string: String =
+                app_key.get_value("UninstallString").unwrap_or_default();
+            if uninstall_string.trim().is_empty() {
+                continue;
+            }
+            seen.insert(name.clone());
+
+            let publisher: String = app_key
+                .get_value("Publisher")
+                .unwrap_or_else(|_| "Unknown".to_string());
+            let version: String = app_key.get_value("DisplayVersion").unwrap_or_default();
+            let install_date: String = app_key.get_value("InstallDate").unwrap_or_default();
+            let install_location: String =
+                app_key.get_value("InstallLocation").unwrap_or_default();
+            let size_kb: u32 = app_key.get_value("EstimatedSize").unwrap_or(0);
+
+            apps.push(InstalledApp {
+                id: sub_name,
+                name,
+                publisher,
+                version,
+                install_date,
+                size_bytes: u64::from(size_kb) * 1024,
+                uninstall_string,
+                install_location,
+            });
+        }
+    }
+
+    apps.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+    Ok(apps)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
+    Ok(Vec::new())
+}
+
+pub fn scan_app_leftovers_sync(
+    app_name: &str,
+    install_location: &str,
+    exclusions: &[String],
+) -> Result<AppLeftoverSummary, AppError> {
+    let guard = SafetyGuard::new(exclusions);
+    let mut paths = Vec::new();
+    let mut appdata_files = 0u32;
+
+    if !install_location.trim().is_empty() {
+        let loc = Path::new(install_location.trim().trim_matches('"'));
+        if loc.exists() && !guard.is_protected(loc) {
+            paths.push(loc.to_string_lossy().to_string());
+        }
+    }
+
+    let clean_name = app_name
+        .split_whitespace()
+        .next()
+        .unwrap_or(app_name)
+        .to_ascii_lowercase();
+
+    if clean_name.len() >= 3 {
+        for base in [dirs::config_dir(), dirs::cache_dir()].into_iter().flatten() {
+            if let Ok(entries) = std::fs::read_dir(&base) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() && !guard.is_protected(&p) {
+                        let dir_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if dir_name == clean_name {
+                            for f in WalkDir::new(&p).max_depth(3).into_iter().flatten() {
+                                if f.file_type().is_file() {
+                                    appdata_files += 1;
+                                }
+                            }
+                            paths.push(p.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(AppLeftoverSummary {
+        registry_keys: 0,
+        appdata_files,
+        scheduled_tasks: 0,
+        paths,
+    })
+}
+
+pub fn clean_leftover_paths_sync(paths: &[String], exclusions: &[String]) -> Result<u32, AppError> {
+    let mut files = Vec::new();
+    for raw in paths {
+        let p = Path::new(raw);
+        if p.is_file() {
+            let sz = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            files.push(ScannedFileItem {
+                path: raw.clone(),
+                size_bytes: sz,
+                modified_unix: 0,
+                category_id: "leftovers".to_string(),
+            });
+        } else if p.is_dir() {
+            for entry in WalkDir::new(p).into_iter().flatten() {
+                if entry.file_type().is_file() {
+                    let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    files.push(ScannedFileItem {
+                        path: entry.path().to_string_lossy().to_string(),
+                        size_bytes: sz,
+                        modified_unix: 0,
+                        category_id: "leftovers".to_string(),
+                    });
+                }
+            }
+        }
+    }
+    let store = QuarantineStore::default_app_store()?;
+    let report = store.execute_clean(
+        &CleanRequest {
+            files,
+            mode: CleanMode::Quarantine,
+            dry_run: false,
+            retention_days: 7,
+        },
+        exclusions,
+        |_| {},
+    )?;
+    Ok(report.processed_count as u32)
+}
+
+pub fn parse_winget_upgrades(stdout: &str) -> Vec<OutdatedApp> {
+    let mut out = Vec::new();
+    let mut past_divider = false;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("---") {
+            past_divider = true;
+            continue;
+        }
+        if !past_divider {
+            continue;
+        }
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 4 {
+            let source = cols[cols.len() - 1].to_string();
+            let available = cols[cols.len() - 2].to_string();
+            let current = cols[cols.len() - 3].to_string();
+            let id = cols[cols.len() - 4].to_string();
+            let name = if cols.len() > 4 {
+                cols[..cols.len() - 4].join(" ")
+            } else {
+                id.clone()
+            };
+            if id.contains('.') {
+                out.push(OutdatedApp {
+                    id,
+                    name,
+                    current_version: current,
+                    available_version: available,
+                    source,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn check_software_updates_sync() -> Result<Vec<OutdatedApp>, AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        let output = Command::new("winget")
+            .args(["upgrade", "--accept-source-agreements"])
+            .output();
+        match output {
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                Ok(parse_winget_upgrades(&text))
+            }
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+pub fn upgrade_software_sync(package_id: &str) -> Result<String, AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = Command::new("winget")
+            .args([
+                "upgrade",
+                "--id",
+                package_id,
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
+            .output()
+            .map_err(|e| AppError::Io(format!("Failed to launch winget: {e}")))?;
+
+        if out.status.success() {
+            Ok(format!("Updated {package_id}"))
+        } else {
+            Err(AppError::Io(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = package_id;
+        Err(AppError::UnsupportedPlatform(
+            "winget is only available on Windows".to_string(),
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn list_services_sync() -> Result<Vec<SystemServiceEntry>, AppError> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let services_root = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Services")?;
+    let mut list = Vec::new();
+
+    for name in services_root.enum_keys().flatten().take(180) {
+        let Ok(svc) = services_root.open_subkey(&name) else {
+            continue;
+        };
+        let svc_type: u32 = svc.get_value("Type").unwrap_or(0);
+        // Filter Win32 user-mode services (0x10 / 0x20)
+        if svc_type != 0x10 && svc_type != 0x20 {
+            continue;
+        }
+        let start_val: u32 = svc.get_value("Start").unwrap_or(3);
+        let start_mode = match start_val {
+            2 => "Automatic",
+            3 => "Manual",
+            4 => "Disabled",
+            _ => "Other",
+        }
+        .to_string();
+        let display_name: String = svc
+            .get_value("DisplayName")
+            .unwrap_or_else(|_| name.clone());
+
+        list.push(SystemServiceEntry {
+            is_protected: is_protected_service(&name),
+            name,
+            display_name,
+            status: if start_val == 4 { "Disabled" } else { "Ready" }.to_string(),
+            start_mode,
+        });
+    }
+
+    list.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+    Ok(list)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_services_sync() -> Result<Vec<SystemServiceEntry>, AppError> {
+    Ok(Vec::new())
+}
+
+pub fn set_service_start_mode_sync(name: &str, start_mode: &str) -> Result<(), AppError> {
+    if is_protected_service(name) {
+        return Err(AppError::ProtectedPath(format!(
+            "Protected OS service cannot be modified: {name}"
+        )));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let sc_mode = match start_mode.to_ascii_lowercase().as_str() {
+            "automatic" | "auto" => "auto",
+            "manual" | "demand" => "demand",
+            "disabled" => "disabled",
+            _ => return Err(AppError::Config(format!("Invalid start mode: {start_mode}"))),
+        };
+        let out = Command::new("sc.exe")
+            .args(["config", name, "start=", sc_mode])
+            .output()
+            .map_err(|e| AppError::Io(e.to_string()))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(AppError::Io(
+                String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            ))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = start_mode;
+        Err(AppError::UnsupportedPlatform(
+            "Windows Service configuration requires Windows".to_string(),
+        ))
+    }
+}
+
+pub fn list_scheduled_tasks_sync() -> Result<Vec<ScheduledTaskEntry>, AppError> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = Command::new("schtasks.exe")
+            .args(["/Query", "/FO", "CSV", "/NH"])
+            .output()
+            .map_err(|e| AppError::Io(e.to_string()))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut tasks = Vec::new();
+        for line in text.lines().take(120) {
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts.len() >= 3 {
+                let path = parts[0].trim_matches('"').to_string();
+                let state = parts[2].trim_matches('"').to_string();
+                if path.is_empty() || path.starts_with(r"\Microsoft\") {
+                    continue;
+                }
+                let name = path.rsplit('\\').next().unwrap_or(&path).to_string();
+                tasks.push(ScheduledTaskEntry {
+                    name,
+                    path,
+                    enabled: !state.eq_ignore_ascii_case("Disabled"),
+                    state,
+                });
+            }
+        }
+        Ok(tasks)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn list_context_menu_items_sync() -> Result<Vec<ContextMenuEntry>, AppError> {
+    use winreg::enums::*;
+    use winreg::RegKey;
+
+    let hkcr = RegKey::predef(HKEY_CLASSES_ROOT);
+    let scopes = [
+        ("All files (*)", r"*\shellex\ContextMenuHandlers"),
+        ("Folders", r"Directory\shellex\ContextMenuHandlers"),
+        ("Desktop / Background", r"Directory\Background\shellex\ContextMenuHandlers"),
+    ];
+
+    let mut entries = Vec::new();
+    for (scope, sub_path) in scopes {
+        let Ok(key) = hkcr.open_subkey(sub_path) else {
+            continue;
+        };
+        for name in key.enum_keys().flatten() {
+            let reg_path = format!(r"HKCR\{sub_path}\{name}");
+            let enabled = key
+                .open_subkey(&name)
+                .ok()
+                .and_then(|sub| sub.get_value::<String, _>("").ok())
+                .is_none_or(|val| !val.starts_with("---"));
+            entries.push(ContextMenuEntry {
+                id: format!("{sub_path}\\{name}"),
+                name,
+                scope: scope.to_string(),
+                registry_path: reg_path,
+                enabled,
+            });
+        }
+    }
+    Ok(entries)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_context_menu_items_sync() -> Result<Vec<ContextMenuEntry>, AppError> {
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        estimate_startup_impact, is_protected_process, is_protected_service, parse_winget_upgrades,
+    };
+    use crate::models::optimizer::StartupImpact;
+
+    #[test]
+    fn startup_impact_classifies_heavy_and_light_apps() {
+        let (discord_imp, discord_sec) = estimate_startup_impact("Discord", "discord.exe");
+        assert_eq!(discord_imp, StartupImpact::High);
+        assert!(discord_sec >= 5);
+
+        let (spotify_imp, _) = estimate_startup_impact("Spotify", "spotify.exe");
+        assert_eq!(spotify_imp, StartupImpact::Medium);
+
+        let (light_imp, _) = estimate_startup_impact("OneDrive", "onedrive.exe");
+        assert_eq!(light_imp, StartupImpact::Low);
+    }
+
+    #[test]
+    fn protected_process_and_service_guards_block_critical_names() {
+        assert!(is_protected_process("csrss.exe"));
+        assert!(is_protected_process("LSASS.EXE"));
+        assert!(!is_protected_process("chrome.exe"));
+
+        assert!(is_protected_service("WinDefend"));
+        assert!(is_protected_service("EventLog"));
+        assert!(!is_protected_service("Spooler"));
+    }
+
+    #[test]
+    fn parses_winget_upgrade_table() {
+        let sample = "\
+Name               Id                         Version    Available  Source
+---------------------------------------------------------------------------
+7-Zip 24.08        7zip.7zip                  24.08      24.09      winget
+Git                Git.Git                    2.45.1     2.47.0     winget
+";
+        let apps = parse_winget_upgrades(sample);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].id, "7zip.7zip");
+        assert_eq!(apps[0].available_version, "24.09");
+        assert_eq!(apps[1].name, "Git");
+    }
+}

@@ -1,0 +1,218 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+:root {
+  /* Palette tokens aligned with CleanerPeak UI Design */
+  --cp-bg-canvas: #0b0d10;
+  --cp-bg-surface: #12161b;
+  --cp-bg-elevated: #1a2027;
+  --cp-bg-overlay: rgba(6, 8, 11, 0.72);
+
+  --cp-border-subtle: #1e252d;
+  --cp-border-strong: #232b34;
+  --cp-switch-off: #2a3541;
+
+  --cp-text-primary: #e8edf2;
+  --cp-text-muted: #8a96a3;
+  --cp-text-inverse: #04201a;
+
+  --cp-accent: #2dd4a7;
+  --cp-accent-hover: #36dfb1;
+  --cp-accent-fg: #04201a;
+  --cp-accent-tint: #14231f;
+  --cp-accent-glow: rgba(45, 212, 167, 0.25);
+
+  --cp-warning-bg: #2b2416;
+  --cp-warning-fg: #f5c26b;
+  --cp-danger-bg: #2b1a1a;
+  --cp-danger-fg: #ff8a80;
+  --cp-danger-solid: #ef4444;
+  --cp-danger-solid-fg: #ffffff;
+
+  /* Spacing & shape tokens */
+  --cp-radius-sm: 8px;
+  --cp-radius-md: 10px;
+  --cp-radius-lg: 12px;
+  --cp-radius-xl: 16px;
+  --cp-radius-pill: 9999px;
+
+  /* Shadows */
+  --cp-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --cp-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.38);
+  --cp-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --cp-shadow-accent: 0 8px 24px var(--cp-accent-glow);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --cp-bg-canvas: #f4f7f6;
+  --cp-bg-surface: #ffffff;
+  --cp-bg-elevated: #ebf0ee;
+  --cp-bg-overlay: rgba(11, 13, 16, 0.42);
+
+  --cp-border-subtle: #dce3e0;
+  --cp-border-strong: #c8d3ce;
+  --cp-switch-off: #c2ceca;
+
+  --cp-text-primary: #0b0d10;
+  --cp-text-muted: #4a5560;
+  --cp-text-inverse: #04201a;
+
+  --cp-accent: #2dd4a7;
+  --cp-accent-hover: #24c398;
+  --cp-accent-fg: #04201a;
+  --cp-accent-tint: #daf5ec;
+  --cp-accent-glow: rgba(45, 212, 167, 0.28);
+
+  --cp-warning-bg: #fef3dc;
+  --cp-warning-fg: #9a5b08;
+  --cp-danger-bg: #fde8e7;
+  --cp-danger-fg: #b42318;
+  --cp-danger-solid: #dc2626;
+  --cp-danger-solid-fg: #ffffff;
+
+  --cp-shadow-sm: 0 2px 8px rgba(11, 13, 16, 0.06);
+  --cp-shadow-md: 0 10px 28px rgba(11, 13, 16, 0.1);
+  --cp-shadow-lg: 0 20px 48px rgba(11, 13, 16, 0.16);
+  --cp-shadow-accent: 0 8px 24px var(--cp-accent-glow);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    --cp-bg-canvas: #f4f7f6;
+    --cp-bg-surface: #ffffff;
+    --cp-bg-elevated: #ebf0ee;
+    --cp-bg-overlay: rgba(11, 13, 16, 0.42);
+
+    --cp-border-subtle: #dce3e0;
+    --cp-border-strong: #c8d3ce;
+    --cp-switch-off: #c2ceca;
+
+    --cp-text-primary: #0b0d10;
+    --cp-text-muted: #4a5560;
+    --cp-text-inverse: #04201a;
+
+    --cp-accent: #2dd4a7;
+    --cp-accent-hover: #24c398;
+    --cp-accent-fg: #04201a;
+    --cp-accent-tint: #daf5ec;
+    --cp-accent-glow: rgba(45, 212, 167, 0.28);
+
+    --cp-warning-bg: #fef3dc;
+    --cp-warning-fg: #9a5b08;
+    --cp-danger-bg: #fde8e7;
+    --cp-danger-fg: #b42318;
+    --cp-danger-solid: #dc2626;
+    --cp-danger-solid-fg: #ffffff;
+
+    --cp-shadow-sm: 0 2px 8px rgba(11, 13, 16, 0.06);
+    --cp-shadow-md: 0 10px 28px rgba(11, 13, 16, 0.1);
+    --cp-shadow-lg: 0 20px 48px rgba(11, 13, 16, 0.16);
+    --cp-shadow-accent: 0 8px 24px var(--cp-accent-glow);
+
+    color-scheme: light;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--cp-bg-canvas);
+  color: var(--cp-text-primary);
+  font-family:
+    "Inter Variable",
+    "Inter",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+/* Hide native scrollbars globally; scrollable UI uses custom Radix ScrollArea */
+::-webkit-scrollbar {
+  width: 0px;
+  height: 0px;
+}
+
+/* Accessible focus indicator across all custom interactive components */
+:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* Indeterminate progress shimmer (respects reduced motion) */
+@keyframes cp-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes cp-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.cp-indeterminate-bar {
+  animation: cp-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.cp-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--cp-bg-elevated) 25%,
+    var(--cp-border-strong) 50%,
+    var(--cp-bg-elevated) 75%
+  );
+  background-size: 200% 100%;
+  animation: cp-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-indeterminate-bar {
+    animation-duration: 12s;
+  }
+  .cp-skeleton-shimmer {
+    animation: none;
+  }
+}
+
+:root[data-reduce-motion="true"] .cp-indeterminate-bar {
+  animation-duration: 12s;
+}
+
+:root[data-reduce-motion="true"] .cp-skeleton-shimmer {
+  animation: none;
+}
+
+/* Prevent scroll chaining behind modal/drawer overlays */
+.cp-overlay-contain {
+  overscroll-behavior: contain;
+}
