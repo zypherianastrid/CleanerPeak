@@ -5,4 +5,5 @@ src-tauri/gen
 CleanerPeak UI Design-project
 src/lib/bindings.ts
 pnpm-lock.yaml
+qa/fixtures
 qa/last_run_*.json
