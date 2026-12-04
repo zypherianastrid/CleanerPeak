@@ -72,13 +72,13 @@ export function RegistryPage() {
 
       {/* Main 2-column grid matching Registry.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[minmax(0,1fr)_340px] flex-1 min-h-0">
-        <Card animateEntry className="min-w-0 overflow-hidden px-5 py-2">
+        <Card animateEntry className="flex flex-col min-w-0 overflow-hidden px-5 py-2">
           {issues.length === 0 ? (
             <EmptyState
               icon={<ShieldCheck className="h-6 w-6" />}
               title={t("registry.title")}
               description="No broken registry references detected."
-              className="border-0 bg-transparent"
+              className="flex-1 border-0 bg-transparent"
             />
           ) : (
             issues.map((issue, idx) => {

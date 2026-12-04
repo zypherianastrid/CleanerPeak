@@ -195,7 +195,7 @@ export function MonitorPage() {
 
           {/* Top processes + Temperature & Power grid */}
           <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_320px] flex-1 min-h-0">
-            <Card animateEntry className="px-5 py-4">
+            <Card animateEntry className="flex flex-col px-5 py-4 min-h-[260px]">
               <Text as="h2" variant="h3" className="mb-2">
                 {t("monitor.topProcesses")}
               </Text>
@@ -286,7 +286,7 @@ export function MonitorPage() {
 
       {tab === "hardware" && (
         <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_360px] flex-1 min-h-0">
-          <Card animateEntry className="px-5 py-4">
+          <Card animateEntry className="flex flex-col px-5 py-4 min-h-[260px]">
             <Stack direction="row" align="center" gap="sm" className="mb-3">
               <Network className="h-4 w-4 text-[var(--cp-accent)]" aria-hidden="true" />
               <Text as="h2" variant="h3">
@@ -384,7 +384,7 @@ export function MonitorPage() {
             </Card>
           </Grid>
 
-          <Card animateEntry className="px-5 py-4">
+          <Card animateEntry className="flex flex-col px-5 py-4 min-h-[260px]">
             <Stack direction="row" align="center" justify="between" className="mb-3">
               <Stack direction="row" align="center" gap="sm">
                 <History className="h-4 w-4 text-[var(--cp-accent)]" aria-hidden="true" />
@@ -410,7 +410,7 @@ export function MonitorPage() {
                 icon={<History className="h-6 w-6" />}
                 title={t("monitor.historyTitle")}
                 description={t("monitor.historyEmpty")}
-                className="border-0 bg-transparent"
+                className="flex-1 border-0 bg-transparent"
               />
             ) : (
               <Box>

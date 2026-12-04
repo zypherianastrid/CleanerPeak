@@ -50,7 +50,7 @@ export function Sidebar({
         aria-current={isActive ? "page" : undefined}
         aria-label={collapsed ? item.label : undefined}
         className={cn(
-          "relative flex h-10 w-full items-center gap-3 rounded-[10px] px-3 text-left text-sm font-medium cursor-pointer select-none transition-colors duration-150",
+          "relative flex h-10 w-full shrink-0 items-center gap-3 rounded-[10px] px-3 text-left text-sm font-medium cursor-pointer select-none transition-colors duration-150",
           collapsed && "justify-center px-0",
           isActive
             ? "text-[var(--cp-accent)]"
@@ -113,7 +113,7 @@ export function Sidebar({
         </Tooltip>
       </div>
 
-      <nav aria-label="Primary" className="flex flex-1 flex-col gap-0.5">
+      <nav aria-label="Primary" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
         {topItems.map(renderItem)}
         <div className="flex-1" />
         {bottomItems.map(renderItem)}

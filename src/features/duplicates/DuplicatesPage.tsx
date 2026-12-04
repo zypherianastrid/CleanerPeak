@@ -87,7 +87,7 @@ export function DuplicatesPage() {
 
       {/* Main 2-column grid matching Duplicates.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_320px] flex-1 min-h-0">
-        <Card animateEntry className="px-5 py-2 overflow-hidden">
+        <Card animateEntry className="flex flex-col px-5 py-2 overflow-hidden">
           {isLoading ? (
             <Stack gap="md" className="py-4">
               <Skeleton className="h-12" />
@@ -99,7 +99,7 @@ export function DuplicatesPage() {
               icon={<CopyCheck className="h-6 w-6" />}
               title={t("duplicates.title")}
               description="No duplicate files remaining."
-              className="border-0 bg-transparent"
+              className="flex-1 border-0 bg-transparent"
             />
           ) : (
             groups.map((group, idx) => (
