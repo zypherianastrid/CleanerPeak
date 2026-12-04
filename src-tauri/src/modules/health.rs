@@ -162,9 +162,15 @@ pub fn run_health_check_sync(exclusions: &[String]) -> Result<HealthCheckSummary
     let junk_bytes = scan.total_bytes.saturating_add(recycle.total_bytes);
     let junk_files = scan.total_files.saturating_add(recycle.item_count);
 
-    // Lightweight baseline counts until Phases 6 & 8 wire deep browser/startup scanners
-    let privacy_traces = 0u32;
-    let startup_apps = 0u32;
+    // [OPTIMASI-#4] Wire real parallel browser trace & enabled startup app counters
+    let (privacy_traces, startup_apps) = rayon::join(
+        || crate::modules::privacy::count_browser_traces_fast(&[]),
+        || {
+            crate::modules::optimizer::list_startup_entries_sync()
+                .map(|s| s.items.iter().filter(|i| i.enabled).count() as u32)
+                .unwrap_or(0)
+        },
+    );
 
     let (score, potential_score, status) =
         compute_health_score(junk_bytes, privacy_traces, startup_apps, ram_usage_percent);

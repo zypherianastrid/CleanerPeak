@@ -61,3 +61,11 @@ pub struct CleanPrivacyReport {
     pub preserved_whitelisted_cookies: u32,
     pub batch_id: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct RunningBrowserInfo {
+    pub id: BrowserId,
+    pub name: String,
+    pub process_name: String,
+    pub process_count: u32,
+}

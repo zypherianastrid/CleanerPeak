@@ -107,12 +107,21 @@ fn is_path_equal_or_descendant(candidate: &str, root: &str) -> bool {
 fn is_drive_or_system_root(key: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
-        // Matches "c:", "d:", or "c:\windows", "c:\users" exact directories
+        // [OPTIMASI-#1] Dynamically block Windows system root & ProgramData regardless of drive letter
         if key.len() == 2 && key.ends_with(':') {
             return true;
         }
-        if key == "c:\\windows" || key == "c:\\users" || key == "c:\\programdata" {
+        if key.ends_with(":\\windows")
+            || key.ends_with(":\\users")
+            || key.ends_with(":\\programdata")
+        {
             return true;
+        }
+        if let Ok(sys_root) = std::env::var("SystemRoot") {
+            let root_key = canonical_key(Path::new(&sys_root));
+            if key == root_key {
+                return true;
+            }
         }
         false
     }
@@ -120,6 +129,28 @@ fn is_drive_or_system_root(key: &str) -> bool {
     {
         key == "/" || key == "/home" || key == "/users"
     }
+}
+
+#[cfg(target_os = "windows")]
+fn is_dynamic_windows_protected(key: &str) -> bool {
+    // [OPTIMASI-#1] Protect dynamic OS paths when Windows is not installed on C:
+    if let Ok(sys_root) = std::env::var("SystemRoot") {
+        let root_key = canonical_key(Path::new(&sys_root));
+        for sub in ["system32", "syswow64", "winsxs", "boot", "servicing", "fonts", "systemapps"] {
+            if is_path_equal_or_descendant(key, &format!("{root_key}\\{sub}")) {
+                return true;
+            }
+        }
+    }
+    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let pf_key = canonical_key(Path::new(&val));
+            if is_path_equal_or_descendant(key, &pf_key) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, Default)]
@@ -140,6 +171,20 @@ impl SafetyGuard {
     /// Returns `true` if `path` is hardcoded protected, a sensitive directory,
     /// or inside any user-configured exclusion folder.
     pub fn is_protected(&self, path: &Path) -> bool {
+        // [OPTIMASI-#1] Treat symlinks/junctions carefully to block symlink traversal tricks
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                if let Ok(target) = std::fs::read_link(path) {
+                    if self.is_protected_resolved(&target) {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.is_protected_resolved(path)
+    }
+
+    fn is_protected_resolved(&self, path: &Path) -> bool {
         let key = canonical_key(path);
         if key.is_empty() || is_drive_or_system_root(&key) {
             return true;
@@ -150,6 +195,11 @@ impl SafetyGuard {
             if is_path_equal_or_descendant(&key, prefix) {
                 return true;
             }
+        }
+
+        #[cfg(target_os = "windows")]
+        if is_dynamic_windows_protected(&key) {
+            return true;
         }
 
         // Protect user profile root and standard personal directories

@@ -29,3 +29,16 @@ export function getGreetingKey(hour = new Date().getHours()): "morning" | "after
   if (hour < 18) return "afternoon";
   return "evening";
 }
+
+// [OPTIMASI-#14] Normalize structured Tauri AppError payloads and JS Errors for toasts
+export function formatAppError(err: unknown): string {
+  if (typeof err === "string" && err.trim()) return err;
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    if (typeof rec.message === "string" && rec.message.trim()) {
+      return rec.message;
+    }
+    if (err instanceof Error && err.message) return err.message;
+  }
+  return "Operation could not be completed.";
+}

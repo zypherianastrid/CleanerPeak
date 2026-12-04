@@ -22,9 +22,18 @@ pub async fn fix_registry_issues(
     issues: Vec<RegistryIssue>,
     dry_run: bool,
 ) -> Result<FixRegistryReport, AppError> {
-    tokio::task::spawn_blocking(move || fix_registry_issues_sync(&issues, dry_run))
-        .await
-        .map_err(|e| AppError::Internal(format!("Registry fix panicked: {e}")))?
+    tokio::task::spawn_blocking(move || {
+        let report = fix_registry_issues_sync(&issues, dry_run)?;
+        // [OPTIMASI-#9] Record registry repair runs into HistoryStore
+        if !dry_run && report.fixed_count > 0 {
+            if let Ok(history) = crate::modules::monitor::HistoryStore::default_app_store() {
+                let _ = history.record_event("Registry Cleaner", report.fixed_count, 0);
+            }
+        }
+        Ok(report)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Registry fix panicked: {e}")))?
 }
 
 #[tauri::command]

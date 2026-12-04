@@ -17,9 +17,17 @@ pub struct SchedulerConfig {
     pub hour: u32,
     pub minute: u32,
     pub notify_after_clean: bool,
+    #[serde(default)]
+    pub idle_only: bool,
+    #[serde(default = "default_idle_minutes")]
+    pub idle_minutes: u32,
     #[specta(type = Option<f64>)]
     pub last_run_unix: Option<u64>,
     pub next_run_summary: String,
+}
+
+fn default_idle_minutes() -> u32 {
+    10
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -60,4 +68,17 @@ pub struct UpdateCheckResult {
     pub update_available: bool,
     pub channel: String,
     pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct SettingsProfilePayload {
+    pub schema_version: u32,
+    pub settings_json: String,
+    pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct ProfileExportResult {
+    pub path: String,
+    pub json_content: String,
 }

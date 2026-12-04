@@ -62,6 +62,7 @@ interface AppState extends PersistedSettings {
   removeProtectedPath: (path: string) => void;
   addCookieWhitelist: (domain: string) => void;
   removeCookieWhitelist: (domain: string) => void;
+  applyImportedSettings: (partial: Partial<PersistedSettings>) => void;
 }
 
 function extractPersisted(state: AppState): PersistedSettings {
@@ -141,6 +142,10 @@ export const useAppStore = create<AppState>((set, get) => {
       updateAndPersist({
         cookieWhitelist: get().cookieWhitelist.filter((d) => d !== domain),
       });
+    },
+    applyImportedSettings: (partial) => {
+      const merged: PersistedSettings = { ...DEFAULT_SETTINGS, ...partial };
+      updateAndPersist(merged);
     },
   };
 });

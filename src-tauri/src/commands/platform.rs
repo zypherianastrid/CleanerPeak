@@ -2,13 +2,14 @@ use tauri::AppHandle;
 
 use crate::error::AppError;
 use crate::models::platform::{
-    ElevationStatus, ExportFormat, ExportReportResult, PrivacyTweakItem, SchedulerConfig,
-    UpdateCheckResult,
+    ElevationStatus, ExportFormat, ExportReportResult, PrivacyTweakItem, ProfileExportResult,
+    SchedulerConfig, SettingsProfilePayload, UpdateCheckResult,
 };
 use crate::modules::platform::{
-    check_app_update_sync, export_report_sync, get_elevation_status_sync,
-    list_privacy_tweaks_sync, relaunch_as_admin_sync, run_scheduled_clean_now_sync,
-    set_privacy_tweak_sync, toggle_mini_widget_window, SchedulerStore,
+    check_app_update_sync, export_report_sync, export_settings_profile_sync,
+    get_elevation_status_sync, import_settings_profile_sync, list_privacy_tweaks_sync,
+    relaunch_as_admin_sync, run_scheduled_clean_now_sync, set_privacy_tweak_sync,
+    toggle_mini_widget_window, SchedulerStore,
 };
 
 #[tauri::command]
@@ -73,4 +74,20 @@ pub fn check_app_update() -> UpdateCheckResult {
 #[specta::specta]
 pub fn toggle_mini_widget(app: AppHandle) -> Result<bool, AppError> {
     toggle_mini_widget_window(&app)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn export_settings_profile(settings_json: String) -> Result<ProfileExportResult, AppError> {
+    tokio::task::spawn_blocking(move || export_settings_profile_sync(&settings_json, None))
+        .await
+        .map_err(|e| AppError::Internal(format!("Profile export panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_settings_profile(raw_json: String) -> Result<SettingsProfilePayload, AppError> {
+    tokio::task::spawn_blocking(move || import_settings_profile_sync(&raw_json))
+        .await
+        .map_err(|e| AppError::Internal(format!("Profile import panicked: {e}")))?
 }

@@ -28,6 +28,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::health::empty_recycle_bin,
             commands::privacy::scan_privacy,
             commands::privacy::clean_privacy,
+            commands::privacy::detect_running_browsers,
+            commands::privacy::close_running_browsers,
             commands::registry::scan_registry,
             commands::registry::fix_registry_issues,
             commands::registry::list_registry_backups,
@@ -73,6 +75,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::platform::relaunch_as_admin,
             commands::platform::check_app_update,
             commands::platform::toggle_mini_widget,
+            commands::platform::export_settings_profile,
+            commands::platform::import_settings_profile,
         ])
         .events(collect_events![
             ScanProgressEvent,

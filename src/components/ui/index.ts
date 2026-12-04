@@ -12,6 +12,7 @@ export { Divider, type DividerProps } from "./Divider";
 export { Drawer, type DrawerProps } from "./Drawer";
 export { Dropdown, type DropdownMenuItem, type DropdownProps } from "./Dropdown";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./ErrorBoundary";
 export { Grid, type GridProps } from "./Grid";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { Logo, type LogoProps } from "./Logo";

@@ -16,7 +16,7 @@ import {
 } from "@/components/ui";
 import { useProcessOptimizer } from "@/hooks/useOptimizer";
 import type { ProcessEntry } from "@/lib/bindings";
-import { formatBytes } from "@/lib/format";
+import { formatAppError, formatBytes } from "@/lib/format";
 
 export function ProcessesPage() {
   const { t } = useTranslation();
@@ -80,8 +80,12 @@ export function ProcessesPage() {
             size="xs"
             disabled={row.original.is_protected}
             onClick={async () => {
-              await endProcess(row.original.pid);
-              toast.success(`Ended ${row.original.name}`);
+              try {
+                await endProcess(row.original.pid);
+                toast.success(`Ended ${row.original.name}`);
+              } catch (err) {
+                toast.error(formatAppError(err));
+              }
             }}
           >
             {t("processes.endBtn")}
@@ -115,8 +119,12 @@ export function ProcessesPage() {
           <Button
             loading={isOptimizing}
             onClick={async () => {
-              const res = await optimizeRam();
-              toast.success(`RAM optimized (${formatBytes(res.freed_bytes)} trimmed)`);
+              try {
+                const res = await optimizeRam();
+                toast.success(`RAM optimized (${formatBytes(res.freed_bytes)} trimmed)`);
+              } catch (err) {
+                toast.error(formatAppError(err));
+              }
             }}
           >
             {t("processes.optimizeRam")}

@@ -17,7 +17,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useUninstallerAndUpdater } from "@/hooks/useOptimizer";
-import { formatBytes } from "@/lib/format";
+import { formatAppError, formatBytes } from "@/lib/format";
 
 export function UninstallerPage() {
   const { t } = useTranslation();
@@ -30,8 +30,12 @@ export function UninstallerPage() {
 
   const handleConfirmUninstall = async () => {
     setConfirmOpen(false);
-    const res = await uninstallSelected();
-    toast.success(`Removed ${res.removedApps} app(s) and ${res.cleanedLeftovers} leftover items`);
+    try {
+      const res = await uninstallSelected();
+      toast.success(`Removed ${res.removedApps} app(s) and ${res.cleanedLeftovers} leftover items`);
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   return (
@@ -165,8 +169,12 @@ export function UninstallerPage() {
                     variant="secondary"
                     loading={isWorking}
                     onClick={async () => {
-                      await upgradeApp(pkg.id);
-                      toast.success(`Updated ${pkg.name} to ${pkg.available_version}`);
+                      try {
+                        await upgradeApp(pkg.id);
+                        toast.success(`Updated ${pkg.name} to ${pkg.available_version}`);
+                      } catch (err) {
+                        toast.error(formatAppError(err));
+                      }
                     }}
                   >
                     {t("uninstaller.updateBtn")}

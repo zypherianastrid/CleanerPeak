@@ -22,6 +22,8 @@ export const commands = {
 	emptyRecycleBin: (options?: InvokeOptions) => __TAURI_INVOKE<null>("empty_recycle_bin", undefined, options),
 	scanPrivacy: (cookieWhitelist: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<PrivacyScanResult>("scan_privacy", { cookieWhitelist, exclusions }, options),
 	cleanPrivacy: (request: CleanPrivacyRequest, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<CleanPrivacyReport_Serialize>("clean_privacy", { request, exclusions }, options),
+	detectRunningBrowsers: (options?: InvokeOptions) => __TAURI_INVOKE<RunningBrowserInfo[]>("detect_running_browsers", undefined, options),
+	closeRunningBrowsers: (browserIds: BrowserId[], options?: InvokeOptions) => __TAURI_INVOKE<number>("close_running_browsers", { browserIds }, options),
 	scanRegistry: (options?: InvokeOptions) => __TAURI_INVOKE<RegistryScanResult_Serialize>("scan_registry", undefined, options),
 	fixRegistryIssues: (issues: RegistryIssue_Deserialize[], dryRun: boolean, options?: InvokeOptions) => __TAURI_INVOKE<FixRegistryReport_Serialize>("fix_registry_issues", { issues, dryRun }, options),
 	listRegistryBackups: (options?: InvokeOptions) => __TAURI_INVOKE<RegistryBackupSummary[]>("list_registry_backups", undefined, options),
@@ -67,6 +69,8 @@ export const commands = {
 	relaunchAsAdmin: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("relaunch_as_admin", undefined, options),
 	checkAppUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateCheckResult>("check_app_update", undefined, options),
 	toggleMiniWidget: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("toggle_mini_widget", undefined, options),
+	exportSettingsProfile: (settingsJson: string, options?: InvokeOptions) => __TAURI_INVOKE<ProfileExportResult>("export_settings_profile", { settingsJson }, options),
+	importSettingsProfile: (rawJson: string, options?: InvokeOptions) => __TAURI_INVOKE<SettingsProfilePayload_Serialize>("import_settings_profile", { rawJson }, options),
 };
 
 /** Events */
@@ -520,6 +524,11 @@ export type ProcessOverview = {
 	processes: ProcessEntry[],
 };
 
+export type ProfileExportResult = {
+	path: string,
+	json_content: string,
+};
+
 export type QuarantineBatch = {
 	batch_id: string,
 	created_unix: number | null,
@@ -610,6 +619,13 @@ export type RestoreReport = {
 
 export type RiskLevel = "safe" | "moderate" | "caution";
 
+export type RunningBrowserInfo = {
+	id: BrowserId,
+	name: string,
+	process_name: string,
+	process_count: number,
+};
+
 export type ScanProgressEvent = {
 	scan_id: string,
 	phase: TaskPhase,
@@ -655,6 +671,8 @@ export type SchedulerConfig_Deserialize = {
 	hour: number,
 	minute: number,
 	notify_after_clean: boolean,
+	idle_only?: boolean,
+	idle_minutes?: number,
 	last_run_unix?: number | null,
 	next_run_summary: string,
 };
@@ -666,8 +684,24 @@ export type SchedulerConfig_Serialize = {
 	hour: number,
 	minute: number,
 	notify_after_clean: boolean,
+	idle_only: boolean,
+	idle_minutes: number,
 	last_run_unix: number | null,
 	next_run_summary: string,
+};
+
+export type SettingsProfilePayload = SettingsProfilePayload_Serialize | SettingsProfilePayload_Deserialize;
+
+export type SettingsProfilePayload_Deserialize = {
+	schema_version: number,
+	settings_json: string,
+	scheduler: SchedulerConfig_Deserialize,
+};
+
+export type SettingsProfilePayload_Serialize = {
+	schema_version: number,
+	settings_json: string,
+	scheduler: SchedulerConfig_Serialize,
 };
 
 export type ShredMethod = "zero_pass" | "random_pass" | "dod3_pass";

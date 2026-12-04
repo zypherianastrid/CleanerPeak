@@ -6,10 +6,12 @@ import {
   type ExportFormat,
   type ExportReportResult,
   type PrivacyTweakItem,
+  type ProfileExportResult,
   type ScheduleCadence,
   type SchedulerConfig,
   type UpdateCheckResult,
 } from "@/lib/bindings";
+import { DEFAULT_SETTINGS, useAppStore, type PersistedSettings } from "@/stores/appStore";
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -22,6 +24,8 @@ const PREVIEW_SCHEDULER: SchedulerConfig = {
   hour: 9,
   minute: 0,
   notify_after_clean: true,
+  idle_only: false,
+  idle_minutes: 10,
   last_run_unix: null,
   next_run_summary: "Every Sunday, 09:00",
 };
@@ -54,6 +58,7 @@ export function usePlatformAutomation() {
   const queryClient = useQueryClient();
   const [isBusy, setIsBusy] = useState(false);
   const [lastExport, setLastExport] = useState<ExportReportResult | null>(null);
+  const [lastProfileExport, setLastProfileExport] = useState<ProfileExportResult | null>(null);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
 
   const schedulerQuery = useQuery({
@@ -194,16 +199,83 @@ export function usePlatformAutomation() {
     return commands.toggleMiniWidget();
   }, []);
 
+  const exportProfile = useCallback(async (): Promise<ProfileExportResult> => {
+    const state = useAppStore.getState();
+    const settingsPayload: PersistedSettings = {
+      theme: state.theme,
+      language: state.language,
+      reduceMotion: state.reduceMotion,
+      sidebarCollapsed: state.sidebarCollapsed,
+      runAtStartup: state.runAtStartup,
+      autoCleanSchedule: state.autoCleanSchedule,
+      notifications: state.notifications,
+      quarantineFiles: state.quarantineFiles,
+      backupRegistry: state.backupRegistry,
+      protectedPaths: state.protectedPaths,
+      cookieWhitelist: state.cookieWhitelist,
+    };
+    const settingsJson = JSON.stringify(settingsPayload);
+    if (!isTauriRuntime()) {
+      const content = JSON.stringify(
+        {
+          schema_version: 1,
+          settings_json: settingsJson,
+          scheduler: schedulerQuery.data ?? PREVIEW_SCHEDULER,
+        },
+        null,
+        2,
+      );
+      const res: ProfileExportResult = {
+        path: "Downloads/CleanerPeakReports/cleanerpeak-profile.json",
+        json_content: content,
+      };
+      setLastProfileExport(res);
+      return res;
+    }
+    const res = await commands.exportSettingsProfile(settingsJson);
+    setLastProfileExport(res);
+    return res;
+  }, [schedulerQuery.data]);
+
+  const importProfile = useCallback(
+    async (rawJson: string) => {
+      if (!isTauriRuntime()) {
+        const parsed = JSON.parse(rawJson) as {
+          schema_version?: number;
+          settings_json?: string;
+          scheduler?: SchedulerConfig;
+        };
+        if (parsed.schema_version !== 1 || !parsed.settings_json) {
+          throw new Error("Invalid CleanerPeak profile JSON (schema_version must be 1)");
+        }
+        const settingsParsed = JSON.parse(parsed.settings_json) as Partial<PersistedSettings>;
+        useAppStore.getState().applyImportedSettings({ ...DEFAULT_SETTINGS, ...settingsParsed });
+        if (parsed.scheduler) {
+          queryClient.setQueryData(["schedulerConfig"], parsed.scheduler);
+        }
+        return;
+      }
+      const res = await commands.importSettingsProfile(rawJson);
+      const settingsParsed = JSON.parse(res.settings_json) as Partial<PersistedSettings>;
+      useAppStore.getState().applyImportedSettings({ ...DEFAULT_SETTINGS, ...settingsParsed });
+      queryClient.setQueryData(["schedulerConfig"], res.scheduler);
+    },
+    [queryClient],
+  );
+
   return {
     scheduler: schedulerQuery.data ?? PREVIEW_SCHEDULER,
     tweaks: tweaksQuery.data ?? PREVIEW_TWEAKS,
     elevation: elevationQuery.data ?? { is_admin: false, platform: "windows" },
     lastExport,
+    lastProfileExport,
     updateResult,
     isBusy,
     saveScheduler,
     runScheduledNow,
     exportSystemReport,
+    exportProfile,
+    importProfile,
     togglePrivacyTweak,
     checkForUpdates,
     relaunchAdmin,

@@ -38,6 +38,7 @@ export const resources = {
         toggleLanguage: "Switch Language (EN / ID)",
         toggleSidebar: "Toggle Sidebar",
         toggleMotion: "Toggle Reduce Motion",
+        quickClean: "Quick Clean Now (Ctrl+Alt+C)",
       },
       settings: {
         title: "Settings",
@@ -152,6 +153,10 @@ export const resources = {
         restoredBadge: "Restored",
         emptyQuarantine: "No quarantine batches recorded yet.",
         recycleBinName: "Recycle Bin",
+        diffTitle: "Before & After Summary",
+        diffMetrics: "Before {{before}} · Reclaimed {{reclaimed}} · After {{after}}",
+        diffFiles: "{{count}} files processed",
+        diffDismiss: "Dismiss",
       },
       privacy: {
         title: "Privacy Cleaner",
@@ -175,6 +180,10 @@ export const resources = {
         confirmDesc:
           "Selected browser traces and app caches will be cleaned while preserving {{count}} whitelisted cookie sites.",
         cleanedToast: "Privacy cleanup complete",
+        runningWarning:
+          "Running browsers detected ({{names}}) — close them before cleaning cookies/history.",
+        closeBrowsers: "Close browsers",
+        browsersClosedToast: "Closed {{count}} running browser process(es)",
       },
       registry: {
         title: "Registry Cleaner",
@@ -357,6 +366,15 @@ export const resources = {
         widgetToggle: "Open Mini Widget",
         updateLabel: "Application Updates",
         checkUpdates: "Check for updates",
+        smartIdleLabel: "Smart Idle Cleaner",
+        smartIdleDesc: "Run scheduled cleanups only when idle ({{minutes}} min)",
+        profileTitle: "Settings Profile Backup",
+        profileDesc: "Export or import exclusions, whitelist, and scheduler presets.",
+        exportProfile: "Export profile",
+        importProfile: "Import profile",
+        importProfileDesc: "Paste an exported CleanerPeak profile JSON or choose a .json file.",
+        importApply: "Apply profile",
+        shortcutHint: "Global Quick Clean shortcut: Ctrl+Alt+C",
       },
       widget: {
         title: "CleanerPeak Mini",
@@ -399,6 +417,7 @@ export const resources = {
         toggleLanguage: "Ganti Bahasa (ID / EN)",
         toggleSidebar: "Buka/Tutup Sidebar",
         toggleMotion: "Aktif/Nonaktifkan Kurangi Gerakan",
+        quickClean: "Pembersihan Cepat (Ctrl+Alt+C)",
       },
       settings: {
         title: "Pengaturan",
@@ -513,6 +532,10 @@ export const resources = {
         restoredBadge: "Dipulihkan",
         emptyQuarantine: "Belum ada riwayat karantina.",
         recycleBinName: "Recycle Bin",
+        diffTitle: "Ringkasan Sebelum & Sesudah",
+        diffMetrics: "Sebelum {{before}} · Dibebaskan {{reclaimed}} · Sesudah {{after}}",
+        diffFiles: "{{count}} file diproses",
+        diffDismiss: "Tutup",
       },
       privacy: {
         title: "Pembersih Privasi",
@@ -536,6 +559,10 @@ export const resources = {
         confirmDesc:
           "Jejak browser dan cache aplikasi terpilih akan dibersihkan sambil menjaga {{count}} situs whitelist cookie.",
         cleanedToast: "Pembersihan privasi selesai",
+        runningWarning:
+          "Browser sedang berjalan ({{names}}) — tutup dulu agar cookie/riwayat bersih sempurna.",
+        closeBrowsers: "Tutup browser",
+        browsersClosedToast: "Menutup {{count}} proses browser aktif",
       },
       registry: {
         title: "Pembersih Registry",
@@ -718,6 +745,15 @@ export const resources = {
         widgetToggle: "Buka Widget Mini",
         updateLabel: "Pembaruan Aplikasi",
         checkUpdates: "Periksa pembaruan",
+        smartIdleLabel: "Smart Idle Cleaner",
+        smartIdleDesc: "Jalankan jadwal bersih hanya saat PC idle ({{minutes}} menit)",
+        profileTitle: "Cadangan Profil Pengaturan",
+        profileDesc: "Ekspor atau impor pengecualian, whitelist, dan jadwal.",
+        exportProfile: "Ekspor profil",
+        importProfile: "Impor profil",
+        importProfileDesc: "Tempel JSON profil CleanerPeak atau pilih file .json.",
+        importApply: "Terapkan profil",
+        shortcutHint: "Pintasan Quick Clean global: Ctrl+Alt+C",
       },
       widget: {
         title: "CleanerPeak Mini",

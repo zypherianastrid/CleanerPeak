@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { History, Pause, Play, RotateCcw, X } from "lucide-react";
+import { CheckCircle2, History, Pause, Play, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Badge,
@@ -20,7 +20,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useJunkCleaner } from "@/hooks/useJunkCleaner";
-import { formatBytes, formatRelativeScanTime } from "@/lib/format";
+import { formatAppError, formatBytes, formatRelativeScanTime } from "@/lib/format";
 import { useAppStore } from "@/stores/appStore";
 
 export function JunkCleanerPage() {
@@ -54,6 +54,12 @@ export function JunkCleanerPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [diffSummary, setDiffSummary] = useState<{
+    beforeBytes: number;
+    reclaimedBytes: number;
+    afterBytes: number;
+    processedCount: number;
+  } | null>(null);
 
   const maxCategoryBytes = Math.max(1, ...categories.map((c) => Math.max(0, c.total_bytes ?? 0)));
 
@@ -62,10 +68,14 @@ export function JunkCleanerPage() {
   const handleTriggerClean = async () => {
     if (selectedBytes <= 0 && selectedFileCount <= 0) return;
     if (dryRun) {
-      const report = await executeClean();
-      toast.info(t("junk.simulateAction", { size: formatBytes(report.reclaimed_bytes) }), {
-        description: `${report.processed_count ?? 0} files simulated (${t("junk.dryRunDesc")})`,
-      });
+      try {
+        const report = await executeClean();
+        toast.info(t("junk.simulateAction", { size: formatBytes(report.reclaimed_bytes) }), {
+          description: `${report.processed_count ?? 0} files simulated (${t("junk.dryRunDesc")})`,
+        });
+      } catch (err) {
+        toast.error(formatAppError(err));
+      }
       return;
     }
     setConfirmOpen(true);
@@ -73,15 +83,31 @@ export function JunkCleanerPage() {
 
   const handleConfirmClean = async () => {
     setConfirmOpen(false);
-    const report = await executeClean();
-    toast.success(t("junk.cleanAction", { size: formatBytes(report.reclaimed_bytes) }), {
-      description: `${report.processed_count ?? 0} files processed`,
-    });
+    const beforeBytes = selectedBytes;
+    try {
+      const report = await executeClean();
+      const reclaimed = report.reclaimed_bytes ?? 0;
+      setDiffSummary({
+        beforeBytes,
+        reclaimedBytes: reclaimed,
+        afterBytes: Math.max(0, beforeBytes - reclaimed),
+        processedCount: report.processed_count ?? 0,
+      });
+      toast.success(t("junk.cleanAction", { size: formatBytes(reclaimed) }), {
+        description: `${report.processed_count ?? 0} files processed`,
+      });
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   const handleRestore = async (batchId: string) => {
-    await restoreBatch(batchId);
-    toast.success(t("junk.restoredBadge"));
+    try {
+      await restoreBatch(batchId);
+      toast.success(t("junk.restoredBadge"));
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   const subtitle = isScanning
@@ -144,6 +170,32 @@ export function JunkCleanerPage() {
           indeterminate={!progress}
           aria-label={t("junk.title")}
         />
+      )}
+
+      {diffSummary && (
+        <Card className="border-[var(--cp-accent)]/40 bg-[var(--cp-accent-tint)] py-3.5 px-4">
+          <Stack direction="row" align="center" justify="between" className="gap-3 flex-wrap">
+            <Stack direction="row" align="center" gap="sm">
+              <CheckCircle2 className="h-4 w-4 text-[var(--cp-accent)]" aria-hidden="true" />
+              <Stack gap="none">
+                <Text variant="label">
+                  {t("junk.diffTitle")} ·{" "}
+                  {t("junk.diffFiles", { count: diffSummary.processedCount })}
+                </Text>
+                <Text variant="muted">
+                  {t("junk.diffMetrics", {
+                    before: formatBytes(diffSummary.beforeBytes),
+                    reclaimed: formatBytes(diffSummary.reclaimedBytes),
+                    after: formatBytes(diffSummary.afterBytes),
+                  })}
+                </Text>
+              </Stack>
+            </Stack>
+            <Button size="xs" variant="ghost" onClick={() => setDiffSummary(null)}>
+              {t("junk.diffDismiss")}
+            </Button>
+          </Stack>
+        </Card>
       )}
 
       {/* Main 2-column grid matching Junk.dc.html */}

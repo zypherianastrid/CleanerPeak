@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { Chrome, Compass, Flame, Globe, Plus, Shield, Sparkles, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Chrome,
+  Compass,
+  Flame,
+  Globe,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -21,7 +31,7 @@ import {
 } from "@/components/ui";
 import { usePrivacyCleaner } from "@/hooks/usePrivacyCleaner";
 import type { BrowserId } from "@/lib/bindings";
-import { formatBytes } from "@/lib/format";
+import { formatAppError, formatBytes } from "@/lib/format";
 import { useAppStore } from "@/stores/appStore";
 
 function BrowserIcon({ id }: { id: BrowserId }) {
@@ -49,6 +59,7 @@ export function PrivacyPage() {
     scan,
     browsers,
     appCaches,
+    runningBrowsers,
     selectedBrowsers,
     selectedAppIds,
     toggleBrowser,
@@ -67,6 +78,7 @@ export function PrivacyPage() {
     isCleaning,
     rescan,
     cleanSelected,
+    closeRunningBrowsers,
   } = usePrivacyCleaner();
 
   const [subTab, setSubTab] = useState("browsers");
@@ -82,10 +94,14 @@ export function PrivacyPage() {
 
   const handleConfirmClean = async () => {
     setConfirmOpen(false);
-    const report = await cleanSelected();
-    toast.success(t("privacy.cleanedToast"), {
-      description: `${formatBytes(report.reclaimed_bytes)} · ${report.cleared_traces} traces`,
-    });
+    try {
+      const report = await cleanSelected();
+      toast.success(t("privacy.cleanedToast"), {
+        description: `${formatBytes(report.reclaimed_bytes)} · ${report.cleared_traces} traces`,
+      });
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   return (
@@ -130,6 +146,38 @@ export function PrivacyPage() {
           { value: "apps", label: t("privacy.tabApps") },
         ]}
       />
+
+      {runningBrowsers.length > 0 && (
+        <Card className="border-[var(--cp-warning-fg)]/40 bg-[var(--cp-warning-bg)] py-3.5 px-4">
+          <Stack direction="row" align="center" justify="between" className="gap-3 flex-wrap">
+            <Stack direction="row" align="center" gap="sm" className="min-w-0">
+              <AlertTriangle
+                className="h-4 w-4 shrink-0 text-[var(--cp-warning-fg)]"
+                aria-hidden="true"
+              />
+              <Text variant="label" className="text-[var(--cp-warning-fg)]">
+                {t("privacy.runningWarning", {
+                  names: runningBrowsers.map((b) => b.name).join(", "),
+                })}
+              </Text>
+            </Stack>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={async () => {
+                try {
+                  const closed = await closeRunningBrowsers(runningBrowsers.map((b) => b.id));
+                  toast.success(t("privacy.browsersClosedToast", { count: closed }));
+                } catch (err) {
+                  toast.error(formatAppError(err));
+                }
+              }}
+            >
+              {t("privacy.closeBrowsers")}
+            </Button>
+          </Stack>
+        </Card>
+      )}
 
       {/* Main 2-column grid matching Privacy.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_360px] flex-1 min-h-0">

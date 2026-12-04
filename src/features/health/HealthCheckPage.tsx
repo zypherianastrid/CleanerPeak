@@ -15,7 +15,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useHealthCheck } from "@/hooks/useHealthCheck";
-import { formatBytes, formatRelativeScanTime, getGreetingKey } from "@/lib/format";
+import { formatAppError, formatBytes, formatRelativeScanTime, getGreetingKey } from "@/lib/format";
 import { useAppStore } from "@/stores/appStore";
 
 export function HealthCheckPage() {
@@ -37,10 +37,14 @@ export function HealthCheckPage() {
     : "";
 
   const handleScan = async () => {
-    const next = await rescan();
-    toast.success(t("health.scanAgain"), {
-      description: `${t("health.healthScore")}: ${next.score}`,
-    });
+    try {
+      const next = await rescan();
+      toast.success(t("health.scanAgain"), {
+        description: `${t("health.healthScore")}: ${next.score}`,
+      });
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   const score = summary?.score ?? 87;

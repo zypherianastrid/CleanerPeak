@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
@@ -185,7 +185,8 @@ function appendPoint(arr: number[], next: number, maxLen = 16): number[] {
 export function useMonitor() {
   const queryClient = useQueryClient();
   const [series, setSeries] = useState<MonitorSeries>(INITIAL_SERIES);
-  const [tickCount, setTickCount] = useState(0);
+  // [OPTIMASI-#11] Track simulation ticks in ref to eliminate extra state re-renders per second
+  const tickRef = useRef(0);
   const [isBusy, setIsBusy] = useState(false);
 
   const snapshotQuery = useQuery({
@@ -194,14 +195,15 @@ export function useMonitor() {
       if (isTauriRuntime()) {
         return commands.getLiveSystemSnapshot();
       }
-      setTickCount((c) => c + 1);
-      const wave = Math.sin((tickCount + 1) * 0.8);
+      tickRef.current += 1;
+      const tick = tickRef.current;
+      const wave = Math.sin(tick * 0.8);
       const current =
         queryClient.getQueryData<LiveSystemSnapshot>(["monitorSnapshot"]) ?? PREVIEW_SNAPSHOT;
       return {
         ...current,
         cpu_percent: Math.round(Math.max(8, Math.min(85, 23 + wave * 6))),
-        disk_percent: Math.round(Math.max(2, Math.min(45, 8 + Math.cos(tickCount) * 3))),
+        disk_percent: Math.round(Math.max(2, Math.min(45, 8 + Math.cos(tick) * 3))),
         network_rx_bytes_per_sec: Math.max(450_000, Math.round(4_404_019 + wave * 900_000)),
         cpu_temp_celsius: Math.round(54 + wave * 2),
       };

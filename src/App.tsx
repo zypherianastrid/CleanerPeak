@@ -20,11 +20,13 @@ import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-route
 import {
   Box,
   CommandPalette,
+  ErrorBoundary,
   PageTransition,
   Sidebar,
   Skeleton,
   ThemeProvider,
   TitleBar,
+  toast,
   type CommandItemEntry,
   type SidebarNavItem,
 } from "@/components/ui";
@@ -99,11 +101,16 @@ function AppShell() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+      } else if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "c") {
+        // [QuickWin-#5] Global Quick Clean shortcut (Ctrl+Alt+C)
+        event.preventDefault();
+        navigate("/junk");
+        toast.info(t("commandPalette.quickClean"));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [navigate, t]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -220,6 +227,17 @@ function AppShell() {
         onSelect: () => navigate("/showcase"),
       },
       {
+        id: "action-quick-clean",
+        label: t("commandPalette.quickClean"),
+        group: t("commandPalette.actions"),
+        icon: <Zap className="h-[18px] w-[18px]" aria-hidden="true" />,
+        shortcut: "Ctrl+Alt+C",
+        onSelect: () => {
+          navigate("/junk");
+          toast.info(t("commandPalette.quickClean"));
+        },
+      },
+      {
         id: "action-theme",
         label: t("commandPalette.toggleTheme"),
         group: t("commandPalette.actions"),
@@ -292,23 +310,25 @@ function AppShell() {
         />
 
         <PageTransition routeKey={location.pathname}>
-          <Suspense fallback={<Skeleton className="h-72 w-full rounded-[16px]" />}>
-            <Routes location={location}>
-              <Route path="/" element={<HealthCheckPage />} />
-              <Route path="/junk" element={<JunkCleanerPage />} />
-              <Route path="/privacy" element={<PrivacyPage />} />
-              <Route path="/registry" element={<RegistryPage />} />
-              <Route path="/disk" element={<DiskAnalyzerPage />} />
-              <Route path="/duplicates" element={<DuplicatesPage />} />
-              <Route path="/startup" element={<StartupPage />} />
-              <Route path="/processes" element={<ProcessesPage />} />
-              <Route path="/uninstaller" element={<UninstallerPage />} />
-              <Route path="/monitor" element={<MonitorPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/showcase" element={<ShowcasePage />} />
-              <Route path="/widget" element={<MiniWidgetPage />} />
-            </Routes>
-          </Suspense>
+          <ErrorBoundary onReset={() => navigate("/")}>
+            <Suspense fallback={<Skeleton className="h-72 w-full rounded-[16px]" />}>
+              <Routes location={location}>
+                <Route path="/" element={<HealthCheckPage />} />
+                <Route path="/junk" element={<JunkCleanerPage />} />
+                <Route path="/privacy" element={<PrivacyPage />} />
+                <Route path="/registry" element={<RegistryPage />} />
+                <Route path="/disk" element={<DiskAnalyzerPage />} />
+                <Route path="/duplicates" element={<DuplicatesPage />} />
+                <Route path="/startup" element={<StartupPage />} />
+                <Route path="/processes" element={<ProcessesPage />} />
+                <Route path="/uninstaller" element={<UninstallerPage />} />
+                <Route path="/monitor" element={<MonitorPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/showcase" element={<ShowcasePage />} />
+                <Route path="/widget" element={<MiniWidgetPage />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
         </PageTransition>
       </Box>
 

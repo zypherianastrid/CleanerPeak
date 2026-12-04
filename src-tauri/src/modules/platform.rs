@@ -5,8 +5,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuild
 
 use crate::error::AppError;
 use crate::models::platform::{
-    ElevationStatus, ExportFormat, ExportReportResult, PrivacyTweakItem, ScheduleCadence,
-    SchedulerConfig, UpdateCheckResult,
+    ElevationStatus, ExportFormat, ExportReportResult, PrivacyTweakItem, ProfileExportResult,
+    ScheduleCadence, SchedulerConfig, SettingsProfilePayload, UpdateCheckResult,
 };
 use crate::modules::monitor::HistoryStore;
 use crate::modules::safety::SafetyGuard;
@@ -58,6 +58,8 @@ impl SchedulerStore {
                 hour: 9,
                 minute: 0,
                 notify_after_clean: true,
+                idle_only: false,
+                idle_minutes: 10,
                 last_run_unix: None,
                 next_run_summary: String::new(),
             };
@@ -302,16 +304,30 @@ pub fn get_elevation_status_sync() -> ElevationStatus {
 pub fn relaunch_as_admin_sync() -> Result<bool, AppError> {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        // [OPTIMASI-#10] Invoke Win32 ShellExecuteW("runas") directly instead of spawning PowerShell
         let exe_path = std::env::current_exe()?;
-        let exe_str = exe_path.to_string_lossy().replace('\'', "''");
-        let ps_cmd = format!("Start-Process -FilePath '{exe_str}' -Verb RunAs");
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let status = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps_cmd])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()?;
-        Ok(status.success())
+        let wide_exe: Vec<u16> = exe_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: Both PCWSTR pointers stay valid for the synchronous ShellExecuteW call.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("runas"),
+                PCWSTR(wide_exe.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        Ok((result.0 as isize) > 32)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -358,6 +374,101 @@ pub fn toggle_mini_widget_window<R: Runtime>(app: &AppHandle<R>) -> Result<bool,
     Ok(true)
 }
 
+pub fn get_system_idle_seconds() -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: `info.cbSize` matches `LASTINPUTINFO`; `GetLastInputInfo` only writes `dwTime`.
+        let ok = unsafe { GetLastInputInfo(&mut info).as_bool() };
+        if ok {
+            let now_ms = unsafe { GetTickCount() };
+            return now_ms.wrapping_sub(info.dwTime) / 1000;
+        }
+        0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        0
+    }
+}
+
+pub fn should_run_scheduled_task(cfg: &SchedulerConfig, now_unix: u64, idle_secs: u32) -> bool {
+    if !cfg.enabled || cfg.cadence == ScheduleCadence::Manual {
+        return false;
+    }
+    let min_gap = match cfg.cadence {
+        ScheduleCadence::Daily => 86_400,
+        ScheduleCadence::Weekly => 7 * 86_400,
+        ScheduleCadence::Manual => u64::MAX,
+    };
+    let due = cfg
+        .last_run_unix
+        .map(|last| now_unix.saturating_sub(last) >= min_gap)
+        .unwrap_or(false);
+    if !due {
+        return false;
+    }
+    if cfg.idle_only {
+        return idle_secs >= cfg.idle_minutes.saturating_mul(60);
+    }
+    true
+}
+
+pub fn export_settings_profile_sync(
+    settings_json: &str,
+    custom_dir: Option<PathBuf>,
+) -> Result<ProfileExportResult, AppError> {
+    let _: serde_json::Value = serde_json::from_str(settings_json)?;
+    let scheduler = SchedulerStore::default_app_store()?.load()?;
+    let payload = SettingsProfilePayload {
+        schema_version: 1,
+        settings_json: settings_json.to_string(),
+        scheduler,
+    };
+    let content = serde_json::to_string_pretty(&payload)?;
+    let target_dir = custom_dir.unwrap_or_else(|| {
+        dirs::download_dir()
+            .or_else(dirs::data_local_dir)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("CleanerPeakReports")
+    });
+    let guard = SafetyGuard::default();
+    if guard.is_protected(&target_dir) {
+        return Err(AppError::ProtectedPath(
+            "Refusing to write settings profile to protected system path".to_string(),
+        ));
+    }
+    std::fs::create_dir_all(&target_dir)?;
+    let out_path = target_dir.join(format!("cleanerpeak-profile-{}.json", now_unix_secs()));
+    std::fs::write(&out_path, &content)?;
+    Ok(ProfileExportResult {
+        path: out_path.to_string_lossy().to_string(),
+        json_content: content,
+    })
+}
+
+pub fn import_settings_profile_sync(raw_json: &str) -> Result<SettingsProfilePayload, AppError> {
+    let payload: SettingsProfilePayload = serde_json::from_str(raw_json)?;
+    if payload.schema_version != 1 {
+        return Err(AppError::Config(format!(
+            "Unsupported profile schema version: {}",
+            payload.schema_version
+        )));
+    }
+    let _: serde_json::Value = serde_json::from_str(&payload.settings_json)?;
+    let saved_sched = SchedulerStore::default_app_store()?.save(payload.scheduler.clone())?;
+    Ok(SettingsProfilePayload {
+        schema_version: payload.schema_version,
+        settings_json: payload.settings_json,
+        scheduler: saved_sched,
+    })
+}
+
 pub fn spawn_background_scheduler<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
@@ -367,21 +478,11 @@ pub fn spawn_background_scheduler<R: Runtime>(app: AppHandle<R>) {
             interval.tick().await;
             if let Ok(store) = SchedulerStore::default_app_store() {
                 if let Ok(cfg) = store.load() {
-                    if cfg.enabled && cfg.cadence != ScheduleCadence::Manual {
-                        let now = now_unix_secs();
-                        let min_gap = match cfg.cadence {
-                            ScheduleCadence::Daily => 86_400,
-                            ScheduleCadence::Weekly => 7 * 86_400,
-                            ScheduleCadence::Manual => u64::MAX,
-                        };
-                        let due = cfg
-                            .last_run_unix
-                            .map(|last| now.saturating_sub(last) >= min_gap)
-                            .unwrap_or(false);
-                        if due {
-                            if let Ok(updated) = run_scheduled_clean_now_sync() {
-                                let _ = app.emit("scheduler:completed", updated);
-                            }
+                    let now = now_unix_secs();
+                    let idle_secs = get_system_idle_seconds();
+                    if should_run_scheduled_task(&cfg, now, idle_secs) {
+                        if let Ok(updated) = run_scheduled_clean_now_sync() {
+                            let _ = app.emit("scheduler:completed", updated);
                         }
                     }
                 }
@@ -440,5 +541,40 @@ mod tests {
         let upd = check_app_update_sync();
         assert_eq!(upd.current_version, env!("CARGO_PKG_VERSION"));
         assert!(!upd.update_available);
+    }
+
+    #[test]
+    fn idle_gate_respects_threshold() {
+        let cfg = SchedulerConfig {
+            enabled: true,
+            cadence: ScheduleCadence::Daily,
+            day_of_week: "Sunday".to_string(),
+            hour: 9,
+            minute: 0,
+            notify_after_clean: true,
+            idle_only: true,
+            idle_minutes: 10,
+            last_run_unix: Some(1_000),
+            next_run_summary: String::new(),
+        };
+        assert!(!should_run_scheduled_task(&cfg, 90_000, 120));
+        assert!(should_run_scheduled_task(&cfg, 90_000, 600));
+    }
+
+    #[test]
+    fn validates_imported_settings_profile() {
+        let dir = std::env::temp_dir().join(format!("cp-prof-{}", uuid::Uuid::new_v4()));
+        let exported =
+            export_settings_profile_sync(r#"{"theme":"dark","language":"en"}"#, Some(dir.clone()))
+                .expect("profile export");
+        assert!(PathBuf::from(&exported.path).exists());
+
+        let imported = import_settings_profile_sync(&exported.json_content).expect("profile import");
+        assert_eq!(imported.schema_version, 1);
+
+        let bad_ver = exported.json_content.replace("\"schema_version\": 1", "\"schema_version\": 99");
+        assert!(import_settings_profile_sync(&bad_ver).is_err());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

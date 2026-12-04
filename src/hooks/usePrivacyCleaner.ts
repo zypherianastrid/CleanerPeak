@@ -5,6 +5,7 @@ import {
   type BrowserId,
   type CleanPrivacyReport,
   type PrivacyScanResult,
+  type RunningBrowserInfo,
 } from "@/lib/bindings";
 import { useAppStore } from "@/stores/appStore";
 
@@ -118,6 +119,15 @@ const PREVIEW_PRIVACY: PrivacyScanResult = {
   ],
 };
 
+const PREVIEW_RUNNING_BROWSERS: RunningBrowserInfo[] = [
+  {
+    id: "chrome",
+    name: "Google Chrome",
+    process_name: "chrome.exe",
+    process_count: 4,
+  },
+];
+
 export function usePrivacyCleaner() {
   const queryClient = useQueryClient();
   const cookieWhitelist = useAppStore((s) => s.cookieWhitelist);
@@ -141,6 +151,13 @@ export function usePrivacyCleaner() {
   const [cleanAutofill, setCleanAutofill] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
+
+  const runningBrowsersQuery = useQuery({
+    queryKey: ["runningBrowsers"],
+    queryFn: async (): Promise<RunningBrowserInfo[]> =>
+      isTauriRuntime() ? commands.detectRunningBrowsers() : PREVIEW_RUNNING_BROWSERS,
+    refetchInterval: 5000,
+  });
 
   const scanQuery = useQuery({
     queryKey: ["privacyScan", cookieWhitelist.length],
@@ -259,10 +276,28 @@ export function usePrivacyCleaner() {
     selectedBrowsers,
   ]);
 
+  const closeRunningBrowsers = useCallback(
+    async (ids: BrowserId[]) => {
+      if (!isTauriRuntime()) {
+        const closedCount = (runningBrowsersQuery.data ?? []).reduce(
+          (acc, b) => acc + b.process_count,
+          0,
+        );
+        queryClient.setQueryData<RunningBrowserInfo[]>(["runningBrowsers"], []);
+        return closedCount;
+      }
+      const killed = await commands.closeRunningBrowsers(ids);
+      await queryClient.invalidateQueries({ queryKey: ["runningBrowsers"] });
+      return killed;
+    },
+    [queryClient, runningBrowsersQuery.data],
+  );
+
   return {
     scan: scanQuery.data,
     browsers,
     appCaches,
+    runningBrowsers: runningBrowsersQuery.data ?? [],
     selectedBrowsers,
     selectedAppIds,
     toggleBrowser,
@@ -281,5 +316,6 @@ export function usePrivacyCleaner() {
     isCleaning,
     rescan,
     cleanSelected,
+    closeRunningBrowsers,
   };
 }

@@ -19,6 +19,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useStartupOptimizer } from "@/hooks/useOptimizer";
+import { formatAppError } from "@/lib/format";
 
 export function StartupPage() {
   const { t } = useTranslation();
@@ -37,10 +38,14 @@ export function StartupPage() {
   const [subTab, setSubTab] = useState("startup");
 
   const handleOptimizeAll = async () => {
-    await optimizeHighImpact();
-    toast.success(t("startup.optimizeAll"), {
-      description: `${t("startup.afterOptimization")}: ${startup.optimized_boot_seconds} s`,
-    });
+    try {
+      await optimizeHighImpact();
+      toast.success(t("startup.optimizeAll"), {
+        description: `${t("startup.afterOptimization")}: ${startup.optimized_boot_seconds} s`,
+      });
+    } catch (err) {
+      toast.error(formatAppError(err));
+    }
   };
 
   return (
@@ -173,8 +178,12 @@ export function StartupPage() {
                     value={svc.start_mode}
                     disabled={svc.is_protected}
                     onValueChange={async (mode) => {
-                      await setServiceMode(svc.name, mode);
-                      toast.success(`${svc.name}: ${mode}`);
+                      try {
+                        await setServiceMode(svc.name, mode);
+                        toast.success(`${svc.name}: ${mode}`);
+                      } catch (err) {
+                        toast.error(formatAppError(err));
+                      }
                     }}
                     options={[
                       { value: "Automatic", label: "Automatic" },

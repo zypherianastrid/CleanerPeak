@@ -46,6 +46,51 @@ const PROTECTED_SERVICES: &[&str] = &[
     "wuauserv",
 ];
 
+// [OPTIMASI-#2] Block shared top-level vendor folders from single-word leftover matching
+const VENDOR_FOLDER_ALLOWLIST_GUARD: &[&str] = &[
+    "microsoft",
+    "windows",
+    "google",
+    "adobe",
+    "mozilla",
+    "valve",
+    "steam",
+    "common",
+    "programs",
+    "system",
+    "packages",
+];
+
+#[cfg(target_os = "windows")]
+fn run_hidden_command(program: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+}
+
+pub fn is_valid_winget_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('-')
+        && trimmed.len() <= 128
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+}
+
+pub fn is_valid_service_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('-')
+        && trimmed.len() <= 128
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '$'))
+}
+
 pub fn is_protected_process(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     PROTECTED_PROCESSES.iter().any(|p| lower == *p)
@@ -331,11 +376,35 @@ pub fn optimize_ram_sync() -> Result<RamOptimizeResult, AppError> {
 
     #[cfg(target_os = "windows")]
     let trimmed = {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        };
+
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        sys.processes()
-            .values()
-            .filter(|p| !is_protected_process(&p.name().to_string_lossy()))
-            .count() as u32
+        let mut count = 0u32;
+        for (pid, proc_info) in sys.processes() {
+            let name = proc_info.name().to_string_lossy();
+            if is_protected_process(&name) {
+                continue;
+            }
+            // [OPTIMASI-#5] Actually trim non-protected user process working sets via Win32 API
+            // SAFETY: Valid PID queried from sysinfo; handle is closed immediately after EmptyWorkingSet.
+            unsafe {
+                if let Ok(handle) = OpenProcess(
+                    PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid.as_u32(),
+                ) {
+                    if EmptyWorkingSet(handle).is_ok() {
+                        count += 1;
+                    }
+                    let _ = CloseHandle(handle);
+                }
+            }
+        }
+        count
     };
     #[cfg(not(target_os = "windows"))]
     let trimmed = 0u32;
@@ -433,21 +502,28 @@ pub fn scan_app_leftovers_sync(
         }
     }
 
-    let clean_name = app_name
-        .split_whitespace()
-        .next()
-        .unwrap_or(app_name)
-        .to_ascii_lowercase();
+    // [OPTIMASI-#2] Match full normalized app name and refuse shared vendor directories
+    let clean_name = app_name.trim().to_ascii_lowercase();
+    let is_shared_vendor = VENDOR_FOLDER_ALLOWLIST_GUARD
+        .iter()
+        .any(|v| clean_name == *v);
 
-    if clean_name.len() >= 3 {
+    if clean_name.len() >= 4 && !is_shared_vendor {
         for base in [dirs::config_dir(), dirs::cache_dir()].into_iter().flatten() {
             if let Ok(entries) = std::fs::read_dir(&base) {
                 for entry in entries.flatten() {
                     let p = entry.path();
                     if p.is_dir() && !guard.is_protected(&p) {
                         let dir_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                        if dir_name == clean_name {
-                            for f in WalkDir::new(&p).max_depth(3).into_iter().flatten() {
+                        if dir_name == clean_name
+                            && !VENDOR_FOLDER_ALLOWLIST_GUARD.contains(&dir_name.as_str())
+                        {
+                            for f in WalkDir::new(&p)
+                                .follow_links(false)
+                                .max_depth(3)
+                                .into_iter()
+                                .flatten()
+                            {
                                 if f.file_type().is_file() {
                                     appdata_files += 1;
                                 }
@@ -481,7 +557,7 @@ pub fn clean_leftover_paths_sync(paths: &[String], exclusions: &[String]) -> Res
                 category_id: "leftovers".to_string(),
             });
         } else if p.is_dir() {
-            for entry in WalkDir::new(p).into_iter().flatten() {
+            for entry in WalkDir::new(p).follow_links(false).into_iter().flatten() {
                 if entry.file_type().is_file() {
                     let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
                     files.push(ScannedFileItem {
@@ -551,9 +627,7 @@ pub fn parse_winget_upgrades(stdout: &str) -> Vec<OutdatedApp> {
 pub fn check_software_updates_sync() -> Result<Vec<OutdatedApp>, AppError> {
     #[cfg(target_os = "windows")]
     {
-        let output = Command::new("winget")
-            .args(["upgrade", "--accept-source-agreements"])
-            .output();
+        let output = run_hidden_command("winget", &["upgrade", "--accept-source-agreements"]);
         match output {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout);
@@ -569,19 +643,26 @@ pub fn check_software_updates_sync() -> Result<Vec<OutdatedApp>, AppError> {
 }
 
 pub fn upgrade_software_sync(package_id: &str) -> Result<String, AppError> {
+    // [OPTIMASI-#2] Validate winget package id to prevent argument injection
+    if !is_valid_winget_id(package_id) {
+        return Err(AppError::Config(format!(
+            "Invalid winget package identifier: {package_id}"
+        )));
+    }
     #[cfg(target_os = "windows")]
     {
-        let out = Command::new("winget")
-            .args([
+        let out = run_hidden_command(
+            "winget",
+            &[
                 "upgrade",
                 "--id",
-                package_id,
+                package_id.trim(),
                 "--silent",
                 "--accept-package-agreements",
                 "--accept-source-agreements",
-            ])
-            .output()
-            .map_err(|e| AppError::Io(format!("Failed to launch winget: {e}")))?;
+            ],
+        )
+        .map_err(|e| AppError::Io(format!("Failed to launch winget: {e}")))?;
 
         if out.status.success() {
             Ok(format!("Updated {package_id}"))
@@ -593,7 +674,6 @@ pub fn upgrade_software_sync(package_id: &str) -> Result<String, AppError> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = package_id;
         Err(AppError::UnsupportedPlatform(
             "winget is only available on Windows".to_string(),
         ))
@@ -649,6 +729,10 @@ pub fn list_services_sync() -> Result<Vec<SystemServiceEntry>, AppError> {
 }
 
 pub fn set_service_start_mode_sync(name: &str, start_mode: &str) -> Result<(), AppError> {
+    // [OPTIMASI-#2] Reject protected services and unsafe CLI service names
+    if !is_valid_service_name(name) {
+        return Err(AppError::Config(format!("Invalid service name: {name}")));
+    }
     if is_protected_service(name) {
         return Err(AppError::ProtectedPath(format!(
             "Protected OS service cannot be modified: {name}"
@@ -662,9 +746,7 @@ pub fn set_service_start_mode_sync(name: &str, start_mode: &str) -> Result<(), A
             "disabled" => "disabled",
             _ => return Err(AppError::Config(format!("Invalid start mode: {start_mode}"))),
         };
-        let out = Command::new("sc.exe")
-            .args(["config", name, "start=", sc_mode])
-            .output()
+        let out = run_hidden_command("sc.exe", &["config", name.trim(), "start=", sc_mode])
             .map_err(|e| AppError::Io(e.to_string()))?;
         if out.status.success() {
             Ok(())
@@ -686,9 +768,7 @@ pub fn set_service_start_mode_sync(name: &str, start_mode: &str) -> Result<(), A
 pub fn list_scheduled_tasks_sync() -> Result<Vec<ScheduledTaskEntry>, AppError> {
     #[cfg(target_os = "windows")]
     {
-        let out = Command::new("schtasks.exe")
-            .args(["/Query", "/FO", "CSV", "/NH"])
-            .output()
+        let out = run_hidden_command("schtasks.exe", &["/Query", "/FO", "CSV", "/NH"])
             .map_err(|e| AppError::Io(e.to_string()))?;
         let text = String::from_utf8_lossy(&out.stdout);
         let mut tasks = Vec::new();
@@ -761,9 +841,29 @@ pub fn list_context_menu_items_sync() -> Result<Vec<ContextMenuEntry>, AppError>
 #[cfg(test)]
 mod tests {
     use super::{
-        estimate_startup_impact, is_protected_process, is_protected_service, parse_winget_upgrades,
+        estimate_startup_impact, is_protected_process, is_protected_service, is_valid_service_name,
+        is_valid_winget_id, parse_winget_upgrades, scan_app_leftovers_sync,
     };
     use crate::models::optimizer::StartupImpact;
+
+    #[test]
+    fn argument_injection_guards_reject_unsafe_identifiers() {
+        assert!(is_valid_winget_id("7zip.7zip"));
+        assert!(is_valid_winget_id("Microsoft.VisualStudioCode"));
+        assert!(!is_valid_winget_id("--source evil"));
+        assert!(!is_valid_winget_id("foo bar"));
+        assert!(!is_valid_winget_id(""));
+
+        assert!(is_valid_service_name("Spooler"));
+        assert!(!is_valid_service_name("Spooler obj= LocalSystem"));
+        assert!(!is_valid_service_name("--help"));
+    }
+
+    #[test]
+    fn leftover_scan_does_not_flag_shared_vendor_folders() {
+        let res = scan_app_leftovers_sync("Microsoft", "", &[]).expect("leftover scan succeeds");
+        assert!(res.paths.is_empty());
+    }
 
     #[test]
     fn startup_impact_classifies_heavy_and_light_apps() {

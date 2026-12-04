@@ -120,6 +120,15 @@ pub fn wipe_free_space_sync(
         return Err(AppError::NotFound(format!("Drive root not found: {drive_root}")));
     }
 
+    let tmp_file = root.join(format!(".cleanerpeak_wipe_{}.tmp", uuid::Uuid::new_v4()));
+    // [OPTIMASI-#1] Prevent wiping inside OS/system-critical directories
+    let guard = SafetyGuard::default();
+    if guard.is_protected(&tmp_file) {
+        return Err(AppError::ProtectedPath(format!(
+            "Refusing to wipe free space inside protected path: {drive_root}"
+        )));
+    }
+
     let target_bytes = max_bytes_mb.clamp(1, 2048).saturating_mul(1024 * 1024);
     if dry_run {
         return Ok(WipeFreeSpaceReport {
@@ -129,8 +138,6 @@ pub fn wipe_free_space_sync(
             dry_run: true,
         });
     }
-
-    let tmp_file = root.join(format!(".cleanerpeak_wipe_{}.tmp", uuid::Uuid::new_v4()));
     let mut buf = vec![0u8; WIPE_BUF_SIZE];
     let mut seed: u64 = 0xA5A5_5A5A_1234_5678;
     let pattern = overwrite_passes(method)[0];
@@ -167,6 +174,15 @@ pub fn wipe_free_space_sync(
 mod tests {
     use super::{shred_files_sync, wipe_free_space_sync};
     use crate::models::disk::ShredMethod;
+
+    #[test]
+    fn free_space_wiper_blocks_protected_system_directories() {
+        #[cfg(target_os = "windows")]
+        let res = wipe_free_space_sync(r"C:\Windows\System32", 1, ShredMethod::ZeroPass, true);
+        #[cfg(not(target_os = "windows"))]
+        let res = wipe_free_space_sync("/etc", 1, ShredMethod::ZeroPass, true);
+        assert!(res.is_err());
+    }
 
     #[test]
     fn shred_overwrites_and_deletes_file_and_blocks_protected() {

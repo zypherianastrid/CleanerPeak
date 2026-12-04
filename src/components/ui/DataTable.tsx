@@ -55,10 +55,19 @@ export function DataTable<TData>({
               {headerGroup.headers.map((header) => {
                 const canSort = header.column.getCanSort();
                 const sorted = header.column.getIsSorted();
+                const ariaSort =
+                  sorted === "asc"
+                    ? "ascending"
+                    : sorted === "desc"
+                      ? "descending"
+                      : canSort
+                        ? "none"
+                        : undefined;
                 return (
                   <th
                     key={header.id}
                     scope="col"
+                    aria-sort={ariaSort}
                     className="py-2.5 px-2 text-xs font-medium text-[var(--cp-text-muted)] first:pl-0 last:pr-0 select-none"
                   >
                     {header.isPlaceholder ? null : canSort ? (

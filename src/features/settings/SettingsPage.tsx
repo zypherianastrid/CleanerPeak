@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, Plus, RefreshCw, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import { Download, Plus, RefreshCw, ShieldAlert, Sparkles, Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -16,11 +16,13 @@ import {
   Switch,
   Tabs,
   Text,
+  TextArea,
   TextField,
   toast,
 } from "@/components/ui";
 import { usePlatformAutomation } from "@/hooks/usePlatformAutomation";
 import type { ScheduleCadence } from "@/lib/bindings";
+import { formatAppError } from "@/lib/format";
 import type { LanguageCode } from "@/lib/i18n";
 import { useAppStore, type ThemeMode } from "@/stores/appStore";
 
@@ -60,11 +62,14 @@ export function SettingsPage() {
     tweaks,
     elevation,
     lastExport,
+    lastProfileExport,
     updateResult,
     isBusy,
     saveScheduler,
     runScheduledNow,
     exportSystemReport,
+    exportProfile,
+    importProfile,
     togglePrivacyTweak,
     checkForUpdates,
     relaunchAdmin,
@@ -74,6 +79,8 @@ export function SettingsPage() {
   const [tab, setTab] = useState("general");
   const [pathsModalOpen, setPathsModalOpen] = useState(false);
   const [cookiesModalOpen, setCookiesModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState("");
   const [newPath, setNewPath] = useState("");
   const [newSite, setNewSite] = useState("");
 
@@ -302,6 +309,15 @@ export function SettingsPage() {
 
               <Divider />
 
+              <Switch
+                label={t("automation.smartIdleLabel")}
+                description={t("automation.smartIdleDesc", { minutes: scheduler.idle_minutes })}
+                checked={scheduler.idle_only}
+                onCheckedChange={(idle_only) => void saveScheduler({ idle_only })}
+              />
+
+              <Divider />
+
               <Stack direction="row" align="center" justify="between" className="gap-4">
                 <Text variant="label">{t("automation.schedulerCadence")}</Text>
                 <Select
@@ -388,6 +404,44 @@ export function SettingsPage() {
                 <Box className="rounded-[10px] border border-[var(--cp-border-subtle)] bg-[var(--cp-bg-canvas)] px-3 py-2">
                   <Text variant="mono" className="block truncate">
                     {lastExport.path}
+                  </Text>
+                </Box>
+              )}
+
+              <Divider />
+
+              <Stack gap="none">
+                <Text variant="label">{t("automation.profileTitle")}</Text>
+                <Text variant="muted">{t("automation.profileDesc")}</Text>
+              </Stack>
+
+              <Stack direction="row" gap="sm" className="flex-wrap">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    try {
+                      const res = await exportProfile();
+                      setImportJsonText(res.json_content);
+                      toast.success(t("automation.exportProfile"), { description: res.path });
+                    } catch (err) {
+                      toast.error(formatAppError(err));
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("automation.exportProfile")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setImportModalOpen(true)}>
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("automation.importProfile")}
+                </Button>
+              </Stack>
+
+              {lastProfileExport && (
+                <Box className="rounded-[10px] border border-[var(--cp-border-subtle)] bg-[var(--cp-bg-canvas)] px-3 py-2">
+                  <Text variant="mono" className="block truncate">
+                    {lastProfileExport.path}
                   </Text>
                 </Box>
               )}
@@ -499,6 +553,10 @@ export function SettingsPage() {
                   {t("automation.checkUpdates")}
                 </Button>
               </Stack>
+
+              <Text variant="muted" className="text-xs pt-1">
+                {t("automation.shortcutHint")}
+              </Text>
             </Stack>
           </Card>
         </Grid>
@@ -603,6 +661,42 @@ export function SettingsPage() {
             ))}
           </Stack>
         </Stack>
+      </Modal>
+
+      {/* Import Settings Profile Modal */}
+      <Modal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        title={t("automation.importProfile")}
+        description={t("automation.importProfileDesc")}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setImportModalOpen(false)}>
+              {t("junk.cancelBtn")}
+            </Button>
+            <Button
+              onClick={async () => {
+                try {
+                  await importProfile(importJsonText);
+                  setImportModalOpen(false);
+                  toast.success(t("automation.importProfile"));
+                } catch (err) {
+                  toast.error(formatAppError(err));
+                }
+              }}
+            >
+              {t("automation.importApply")}
+            </Button>
+          </>
+        }
+      >
+        <TextArea
+          aria-label={t("automation.importProfile")}
+          rows={6}
+          placeholder='{"schema_version": 1, "settings_json": "...", ...}'
+          value={importJsonText}
+          onChange={(e) => setImportJsonText(e.target.value)}
+        />
       </Modal>
     </Stack>
   );

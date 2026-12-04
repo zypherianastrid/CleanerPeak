@@ -254,6 +254,11 @@ pub fn find_large_and_old_files_sync(
             modified_unix: modified,
             age_days,
         });
+        // [OPTIMASI-#8] Keep vector bounded during huge drive walks to cap peak RAM usage
+        if results.len() >= 1000 {
+            results.sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
+            results.truncate(250);
+        }
     }
 
     results.sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
@@ -263,10 +268,9 @@ pub fn find_large_and_old_files_sync(
 
 #[cfg(target_os = "windows")]
 fn extract_lnk_target_ascii(bytes: &[u8]) -> Option<String> {
-    // Simple printable ASCII/UTF-16 path scan for standard local drive targets inside .lnk
-    let text = String::from_utf8_lossy(bytes);
-    for idx in 0..text.len().saturating_sub(4) {
-        let slice = &text.as_bytes()[idx..];
+    // [OPTIMASI-#8] Zero-allocation byte-slice search for local drive path targets inside .lnk
+    for idx in 0..bytes.len().saturating_sub(4) {
+        let slice = &bytes[idx..];
         if slice.len() >= 4
             && slice[0].is_ascii_alphabetic()
             && slice[1] == b':'
@@ -276,9 +280,11 @@ fn extract_lnk_target_ascii(bytes: &[u8]) -> Option<String> {
                 .iter()
                 .position(|&b| b == 0 || b < 0x20 || b == b'"' || b == b'<' || b == b'>')
                 .unwrap_or(slice.len());
-            let candidate = String::from_utf8_lossy(&slice[..end]).trim().to_string();
-            if candidate.len() > 4 {
-                return Some(candidate);
+            if end > 4 {
+                let candidate = String::from_utf8_lossy(&slice[..end]).trim().to_string();
+                if candidate.len() > 4 {
+                    return Some(candidate);
+                }
             }
         }
     }
