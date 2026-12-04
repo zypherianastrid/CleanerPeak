@@ -13,6 +13,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::app::get_app_info,
+            commands::app::get_e2e_context,
             commands::cleaner::list_cleaner_definitions,
             commands::cleaner::start_scan,
             commands::cleaner::pause_scan,

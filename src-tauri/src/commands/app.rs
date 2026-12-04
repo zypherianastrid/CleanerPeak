@@ -1,4 +1,4 @@
-use crate::models::app::AppInfo;
+use crate::models::app::{AppInfo, E2eContext};
 
 pub fn build_app_info() -> AppInfo {
     AppInfo {
@@ -16,6 +16,21 @@ pub fn get_app_info() -> AppInfo {
     let info = build_app_info();
     tracing::debug!(platform = %info.platform, arch = %info.arch, "Fetched app info");
     info
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_e2e_context() -> E2eContext {
+    let enabled = crate::modules::e2e::is_e2e_mode();
+    E2eContext {
+        enabled,
+        fixtures_dir: crate::modules::e2e::resolve_fixtures_dir()
+            .to_string_lossy()
+            .to_string(),
+        data_dir: crate::modules::e2e::resolve_app_data_dir()
+            .to_string_lossy()
+            .to_string(),
+    }
 }
 
 #[cfg(test)]

@@ -9,3 +9,10 @@ pub struct AppInfo {
     pub arch: String,
     pub is_tauri: bool,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct E2eContext {
+    pub enabled: bool,
+    pub fixtures_dir: String,
+    pub data_dir: String,
+}

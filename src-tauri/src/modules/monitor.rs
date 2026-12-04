@@ -591,9 +591,7 @@ impl HistoryStore {
     }
 
     pub fn default_app_store() -> Result<Self, AppError> {
-        let base = dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("CleanerPeak");
+        let base = crate::modules::e2e::resolve_app_data_dir();
         Self::new(base)
     }
 

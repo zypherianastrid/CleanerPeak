@@ -7,6 +7,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
+	getE2eContext: (options?: InvokeOptions) => __TAURI_INVOKE<E2eContext>("get_e2e_context", undefined, options),
 	listCleanerDefinitions: (options?: InvokeOptions) => __TAURI_INVOKE<CleanerDefinition_Serialize[]>("list_cleaner_definitions", undefined, options),
 	startScan: (categoryIds: string[] | null, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<ScanResult>("start_scan", { categoryIds, exclusions }, options),
 	pauseScan: (scanId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("pause_scan", { scanId }, options),
@@ -329,6 +330,12 @@ export type DuplicateScanResult = {
 };
 
 export type DuplicateStage = "size_group" | "partial_hash" | "full_hash" | "completed";
+
+export type E2eContext = {
+	enabled: boolean,
+	fixtures_dir: string,
+	data_dir: string,
+};
 
 export type ElevationStatus = {
 	is_admin: boolean,

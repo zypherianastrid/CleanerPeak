@@ -1,6 +1,7 @@
 pub mod cleaner_defs;
 pub mod disk_analyzer;
 pub mod duplicates;
+pub mod e2e;
 pub mod health;
 pub mod monitor;
 pub mod optimizer;

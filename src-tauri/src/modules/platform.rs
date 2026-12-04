@@ -43,9 +43,7 @@ impl SchedulerStore {
     }
 
     pub fn default_app_store() -> Result<Self, AppError> {
-        let base = dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("CleanerPeak");
+        let base = crate::modules::e2e::resolve_app_data_dir();
         Self::new(base)
     }
 
@@ -146,12 +144,7 @@ pub fn export_report_sync(
         ExportFormat::Markdown => ("md", format_report_markdown(&summary)),
     };
 
-    let target_dir = custom_dir.unwrap_or_else(|| {
-        dirs::download_dir()
-            .or_else(dirs::data_local_dir)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("CleanerPeakReports")
-    });
+    let target_dir = custom_dir.unwrap_or_else(crate::modules::e2e::resolve_reports_dir);
 
     let guard = SafetyGuard::new(&[]);
     if guard.is_protected(&target_dir) {
@@ -431,12 +424,7 @@ pub fn export_settings_profile_sync(
         scheduler,
     };
     let content = serde_json::to_string_pretty(&payload)?;
-    let target_dir = custom_dir.unwrap_or_else(|| {
-        dirs::download_dir()
-            .or_else(dirs::data_local_dir)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("CleanerPeakReports")
-    });
+    let target_dir = custom_dir.unwrap_or_else(crate::modules::e2e::resolve_reports_dir);
     let guard = SafetyGuard::default();
     if guard.is_protected(&target_dir) {
         return Err(AppError::ProtectedPath(

@@ -26,10 +26,7 @@ fn now_unix_secs() -> u64 {
 }
 
 fn backup_dir() -> PathBuf {
-    dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("CleanerPeak")
-        .join("registry_backups")
+    crate::modules::e2e::resolve_app_data_dir().join("registry_backups")
 }
 
 /// Extracts an explicit executable file path from a Windows command string.
