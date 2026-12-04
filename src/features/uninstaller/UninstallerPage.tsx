@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
+  AppIcon,
   Badge,
-  Box,
   Button,
   Card,
   Checkbox,
@@ -48,6 +48,7 @@ export function AppManagerPage() {
 
   const {
     apps,
+    iconMap,
     updates,
     selectedIds,
     pinnedIds,
@@ -400,9 +401,7 @@ export function AppManagerPage() {
                           onCheckedChange={() => toggleApp(app.id)}
                           aria-label={app.name}
                         />
-                        <Box className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--cp-bg-elevated)]">
-                          <Package className="h-4 w-4 text-[var(--cp-accent)]" aria-hidden="true" />
-                        </Box>
+                        <AppIcon name={app.name} dataUrl={iconMap[app.id]} />
                         <Stack gap="none" className="flex-1 min-w-0">
                           <Stack direction="row" align="center" gap="xs" className="min-w-0">
                             <Text variant="label" className="truncate">
@@ -610,6 +609,17 @@ export function AppManagerPage() {
       >
         {inspectedApp && (
           <Stack gap="md">
+            <Stack direction="row" align="center" gap="sm">
+              <AppIcon name={inspectedApp.name} dataUrl={iconMap[inspectedApp.id]} size="md" />
+              <Stack gap="none" className="min-w-0">
+                <Text variant="label" className="truncate">
+                  {inspectedApp.name}
+                </Text>
+                <Text variant="caption" className="truncate">
+                  {inspectedApp.publisher}
+                </Text>
+              </Stack>
+            </Stack>
             <Grid cols={2} gap="sm">
               <Card padding="sm">
                 <Text variant="caption">Size</Text>

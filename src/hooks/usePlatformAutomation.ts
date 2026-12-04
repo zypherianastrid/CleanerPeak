@@ -203,6 +203,8 @@ export function usePlatformAutomation() {
     const state = useAppStore.getState();
     const settingsPayload: PersistedSettings = {
       theme: state.theme,
+      accentMode: state.accentMode,
+      customAccentHex: state.customAccentHex,
       language: state.language,
       reduceMotion: state.reduceMotion,
       sidebarCollapsed: state.sidebarCollapsed,

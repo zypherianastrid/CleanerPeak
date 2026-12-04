@@ -144,6 +144,7 @@ const PREVIEW_APPS: InstalledApp[] = [
     uninstall_string: '"C:\\Program Files\\Adobe\\Acrobat DC\\Setup.exe" /uninstall',
     quiet_uninstall_string: '"C:\\Program Files\\Adobe\\Acrobat DC\\Setup.exe" /sAll /rs',
     install_location: "C:\\Program Files\\Adobe\\Acrobat DC",
+    display_icon: "C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat.exe",
     install_source: "HKLM (64-bit)",
     registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AdobeReader",
   },
@@ -157,6 +158,7 @@ const PREVIEW_APPS: InstalledApp[] = [
     uninstall_string: '"C:\\Program Files\\CCleaner\\uninst.exe"',
     quiet_uninstall_string: '"C:\\Program Files\\CCleaner\\uninst.exe" /S',
     install_location: "C:\\Program Files\\CCleaner",
+    display_icon: "C:\\Program Files\\CCleaner\\CCleaner64.exe",
     install_source: "HKLM (64-bit)",
     registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CCleaner",
   },
@@ -171,6 +173,7 @@ const PREVIEW_APPS: InstalledApp[] = [
     quiet_uninstall_string:
       '"C:\\Users\\User\\AppData\\Roaming\\Zoom\\uninstall\\Installer.exe" /uninstall /silent',
     install_location: "C:\\Users\\User\\AppData\\Roaming\\Zoom\\bin",
+    display_icon: "C:\\Users\\User\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe",
     install_source: "Current User",
     registry_path: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ZoomUMX",
   },
@@ -184,6 +187,7 @@ const PREVIEW_APPS: InstalledApp[] = [
     uninstall_string: '"C:\\Program Files\\VideoLAN\\VLC\\uninstall.exe"',
     quiet_uninstall_string: '"C:\\Program Files\\VideoLAN\\VLC\\uninstall.exe" /S',
     install_location: "C:\\Program Files\\VideoLAN\\VLC",
+    display_icon: "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
     install_source: "HKLM (32-bit)",
     registry_path:
       "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VLC media player",
@@ -198,6 +202,7 @@ const PREVIEW_APPS: InstalledApp[] = [
     uninstall_string: '"C:\\Program Files\\Notepad++\\uninstall.exe"',
     quiet_uninstall_string: '"C:\\Program Files\\Notepad++\\uninstall.exe" /S',
     install_location: "C:\\Program Files\\Notepad++",
+    display_icon: "C:\\Program Files\\Notepad++\\notepad++.exe",
     install_source: "HKLM (64-bit)",
     registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++",
   },
@@ -459,6 +464,30 @@ export function useUninstallerAndUpdater() {
 
   const apps = appsQuery.data ?? PREVIEW_APPS;
 
+  const iconsQuery = useQuery({
+    queryKey: ["installedAppIcons", apps.map((a) => a.id).join("|")],
+    enabled: isTauriRuntime() && apps.length > 0,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    queryFn: async (): Promise<Record<string, string>> => {
+      const entries = await commands.resolveAppIcons(
+        apps.map((a) => ({
+          id: a.id,
+          display_icon: a.display_icon,
+          install_location: a.install_location,
+          uninstall_string: a.uninstall_string,
+        })),
+      );
+      const map: Record<string, string> = {};
+      for (const item of entries) {
+        map[item.id] = item.data_url;
+      }
+      return map;
+    },
+  });
+
+  const iconMap = iconsQuery.data ?? {};
+
   const toggleApp = useCallback(
     (id: string) => {
       if (pinnedIds.includes(id)) return;
@@ -658,6 +687,7 @@ export function useUninstallerAndUpdater() {
 
   return {
     apps,
+    iconMap,
     updates: updatesQuery.data ?? PREVIEW_UPDATES,
     selectedIds,
     pinnedIds,

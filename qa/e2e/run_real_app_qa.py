@@ -137,13 +137,17 @@ def audit_all_pages(page, mode: str, snaps: ScreenshotHelper, report_data: dict)
             "screenshot": str(shot.relative_to(ROOT)),
         }
 
-    # Test Light Theme + axe on key routes (Settings, Health, Junk, Monitor)
+    # Test Light Theme + Custom Dynamic Accent Color WCAG AA contrast on Settings, Health, Apps
     page.evaluate("() => { window.location.hash = '#/settings'; }")
     page.wait_for_timeout(300)
-    page.get_by_role("tab", name="Light").click()
+    page.get_by_role("tab", name="Light", exact=True).click()
+    page.get_by_role("tab", name="Custom", exact=True).click()
+    page.get_by_role("button", name="Amber", exact=True).click()
     page.wait_for_timeout(280)
     snaps.snap(page, "settings_light")
     axe_settings_light = run_axe_audit(page)
+    page.get_by_role("tab", name="Auto", exact=True).click()
+    page.wait_for_timeout(200)
 
     page.evaluate("() => { window.location.hash = '#/'; }")
     page.wait_for_timeout(300)

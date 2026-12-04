@@ -24,13 +24,27 @@ import { usePlatformAutomation } from "@/hooks/usePlatformAutomation";
 import type { ScheduleCadence } from "@/lib/bindings";
 import { formatAppError } from "@/lib/format";
 import type { LanguageCode } from "@/lib/i18n";
-import { useAppStore, type ThemeMode } from "@/stores/appStore";
+import { useAppStore, type AccentMode, type ThemeMode } from "@/stores/appStore";
+
+const ACCENT_PRESETS = [
+  { hex: "#2dd4a7", label: "Mint" },
+  { hex: "#3b82f6", label: "Ocean" },
+  { hex: "#8b5cf6", label: "Violet" },
+  { hex: "#f59e0b", label: "Amber" },
+  { hex: "#ec4899", label: "Rose" },
+] as const;
 
 export function SettingsPage() {
   const { t } = useTranslation();
 
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
+  const accentMode = useAppStore((s) => s.accentMode);
+  const setAccentMode = useAppStore((s) => s.setAccentMode);
+  const customAccentHex = useAppStore((s) => s.customAccentHex);
+  const setCustomAccentHex = useAppStore((s) => s.setCustomAccentHex);
+  const systemAccent = useAppStore((s) => s.systemAccent);
+  const syncSystemAccent = useAppStore((s) => s.syncSystemAccent);
   const language = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
@@ -147,6 +161,80 @@ export function SettingsPage() {
                     { value: "system", label: t("settings.appearance.system") },
                   ]}
                 />
+              </Stack>
+
+              <Divider />
+
+              <Stack gap="sm" className="py-3.5">
+                <Stack direction="row" align="center" justify="between" className="gap-4 flex-wrap">
+                  <Stack gap="none">
+                    <Text variant="label">{t("settings.appearance.accent")}</Text>
+                    <Text variant="muted">{t("settings.appearance.accentDesc")}</Text>
+                  </Stack>
+                  <Tabs
+                    value={accentMode}
+                    onValueChange={(v) => setAccentMode(v as AccentMode)}
+                    variant="segmented"
+                    items={[
+                      { value: "auto", label: t("settings.appearance.accentAuto") },
+                      { value: "mint", label: t("settings.appearance.accentMint") },
+                      { value: "custom", label: t("settings.appearance.accentCustom") },
+                    ]}
+                  />
+                </Stack>
+
+                <Stack direction="row" align="center" justify="between" className="gap-2 flex-wrap">
+                  <Stack direction="row" align="center" gap="xs">
+                    <Box
+                      className="h-4 w-4 rounded-full border border-[var(--cp-border-strong)] bg-[var(--cp-accent)]"
+                      aria-hidden="true"
+                    />
+                    <Badge variant="accent">
+                      {accentMode === "auto"
+                        ? systemAccent.source === "wallpaper"
+                          ? `${t("settings.appearance.accentSourceWallpaper")} (${systemAccent.hex})`
+                          : systemAccent.source === "windows_dwm"
+                            ? `${t("settings.appearance.accentSourceWindows")} (${systemAccent.hex})`
+                            : t("settings.appearance.accentSourceDefault")
+                        : accentMode === "mint"
+                          ? t("settings.appearance.accentSourceDefault")
+                          : customAccentHex}
+                    </Badge>
+                  </Stack>
+
+                  {accentMode === "auto" && (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      leftIcon={<RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                      onClick={async () => {
+                        const res = await syncSystemAccent();
+                        toast.success(
+                          `${t("settings.appearance.accentSync")}: ${res.hex} (${res.source})`,
+                        );
+                      }}
+                    >
+                      {t("settings.appearance.accentSync")}
+                    </Button>
+                  )}
+
+                  {accentMode === "custom" && (
+                    <Stack direction="row" align="center" gap="xs" className="flex-wrap">
+                      {ACCENT_PRESETS.map((preset) => (
+                        <Button
+                          key={preset.hex}
+                          size="xs"
+                          variant={
+                            customAccentHex.toLowerCase() === preset.hex ? "primary" : "secondary"
+                          }
+                          onClick={() => setCustomAccentHex(preset.hex)}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </Stack>
+                  )}
+                </Stack>
               </Stack>
 
               <Divider />

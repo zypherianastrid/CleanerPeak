@@ -1,11 +1,26 @@
 import { create } from "zustand";
+import { commands } from "@/lib/bindings";
 import i18n, { type LanguageCode } from "@/lib/i18n";
 import { loadPersistedSettings, savePersistedSettings } from "@/lib/settingsStorage";
 
 export type ThemeMode = "dark" | "light" | "system";
+export type AccentMode = "auto" | "mint" | "custom";
+
+export interface SystemAccentState {
+  hex: string;
+  source: string;
+  wallpaperPath: string | null;
+  windowsAccentHex: string | null;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
 export interface PersistedSettings {
   theme: ThemeMode;
+  accentMode: AccentMode;
+  customAccentHex: string;
   language: LanguageCode;
   reduceMotion: boolean;
   sidebarCollapsed: boolean;
@@ -20,6 +35,8 @@ export interface PersistedSettings {
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
   theme: "dark",
+  accentMode: "auto",
+  customAccentHex: "#2dd4a7",
   language: "en",
   reduceMotion: false,
   sidebarCollapsed: false,
@@ -47,8 +64,12 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
 
 interface AppState extends PersistedSettings {
   hydrated: boolean;
+  systemAccent: SystemAccentState;
   hydrateSettings: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
+  setAccentMode: (mode: AccentMode) => void;
+  setCustomAccentHex: (hex: string) => void;
+  syncSystemAccent: () => Promise<SystemAccentState>;
   setLanguage: (language: LanguageCode) => void;
   setReduceMotion: (reduceMotion: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -68,6 +89,8 @@ interface AppState extends PersistedSettings {
 function extractPersisted(state: AppState): PersistedSettings {
   return {
     theme: state.theme,
+    accentMode: state.accentMode,
+    customAccentHex: state.customAccentHex,
     language: state.language,
     reduceMotion: state.reduceMotion,
     sidebarCollapsed: state.sidebarCollapsed,
@@ -93,6 +116,12 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     ...DEFAULT_SETTINGS,
     hydrated: false,
+    systemAccent: {
+      hex: "#2dd4a7",
+      source: "default",
+      wallpaperPath: null,
+      windowsAccentHex: null,
+    },
 
     hydrateSettings: async () => {
       const saved = await loadPersistedSettings<PersistedSettings>();
@@ -106,6 +135,27 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setTheme: (theme) => updateAndPersist({ theme }),
+    setAccentMode: (accentMode) => updateAndPersist({ accentMode }),
+    setCustomAccentHex: (customAccentHex) => updateAndPersist({ customAccentHex }),
+    syncSystemAccent: async () => {
+      if (!isTauriRuntime()) {
+        const current = get().systemAccent;
+        return current;
+      }
+      try {
+        const info = await commands.getSystemAccentInfo();
+        const next: SystemAccentState = {
+          hex: info.hex,
+          source: info.source,
+          wallpaperPath: info.wallpaper_path ?? null,
+          windowsAccentHex: info.windows_accent_hex ?? null,
+        };
+        set({ systemAccent: next });
+        return next;
+      } catch {
+        return get().systemAccent;
+      }
+    },
     setLanguage: (language) => updateAndPersist({ language }),
     setReduceMotion: (reduceMotion) => updateAndPersist({ reduceMotion }),
     setSidebarCollapsed: (sidebarCollapsed) => updateAndPersist({ sidebarCollapsed }),

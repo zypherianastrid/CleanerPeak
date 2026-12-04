@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use cleanerpeak_lib::models::cleaner::{CleanMode, CleanRequest, ScannedFileItem};
 use cleanerpeak_lib::models::disk::ShredMethod;
 use cleanerpeak_lib::models::platform::ExportFormat;
+use cleanerpeak_lib::models::optimizer::AppIconRequest;
 use cleanerpeak_lib::modules::cleaner_defs::parse_toml_definitions;
 use cleanerpeak_lib::modules::disk_analyzer::{
     analyze_disk_sync, find_empty_and_broken_sync, find_large_and_old_files_sync,
@@ -17,13 +18,15 @@ use cleanerpeak_lib::modules::monitor::{
 };
 use cleanerpeak_lib::modules::optimizer::{
     is_valid_service_name, is_valid_winget_id, list_installed_apps_sync, list_processes_sync,
-    list_startup_entries_sync, optimize_ram_sync, parse_uninstall_command, scan_app_leftovers_sync,
+    list_startup_entries_sync, optimize_ram_sync, parse_uninstall_command, resolve_app_icons_sync,
+    scan_app_leftovers_sync,
 };
 use cleanerpeak_lib::modules::platform::{
     export_report_sync, export_settings_profile_sync, import_settings_profile_sync,
 };
 use cleanerpeak_lib::modules::quarantine::QuarantineStore;
 use cleanerpeak_lib::modules::shredder::{shred_files_sync, wipe_free_space_sync};
+use cleanerpeak_lib::modules::theme::get_system_accent_info_sync;
 
 #[test]
 fn qa_quarantine_and_restore_unicode_spaces_and_readonly_files() {
@@ -205,11 +208,30 @@ fn qa_folder_size_and_app_manager_backend() {
     assert!(!get_common_folder_presets_sync().is_empty());
     assert!(open_path_in_explorer_sync(r"C:\NonExistent_QA_Path_999").is_err());
 
-    // App Manager uninstall parser + Windows Uninstall inventory read
+    // App Manager uninstall parser + Windows Uninstall inventory + native icon extraction
     let apps = list_installed_apps_sync().unwrap();
     assert!(!apps.is_empty());
+    let icon_reqs: Vec<AppIconRequest> = apps
+        .iter()
+        .take(5)
+        .map(|a| AppIconRequest {
+            id: a.id.clone(),
+            display_icon: a.display_icon.clone(),
+            install_location: a.install_location.clone(),
+            uninstall_string: a.uninstall_string.clone(),
+        })
+        .collect();
+    let icons = resolve_app_icons_sync(&icon_reqs);
+    assert!(
+        icons.iter().any(|i| i.data_url.starts_with("data:image/png;base64,")),
+        "Expected at least one extracted native Windows app icon PNG"
+    );
     assert!(parse_uninstall_command(r#""C:\Program Files\Demo\uninst.exe" /S"#).is_some());
     assert!(parse_uninstall_command("cmd.exe /c del *").is_none());
+
+    // Auto Windows Wallpaper / DWM Accent Color reader
+    let accent = get_system_accent_info_sync();
+    assert!(accent.hex.starts_with('#') && accent.hex.len() == 7);
 
     let _ = std::fs::remove_dir_all(root);
 }

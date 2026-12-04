@@ -1,4 +1,5 @@
 export { AnimatedCounter, type AnimatedCounterProps } from "./AnimatedCounter";
+export { AppIcon, type AppIconProps } from "./AppIcon";
 export { Badge, type BadgeProps } from "./Badge";
 export { Box, type BoxProps } from "./Box";
 export { Button, type ButtonProps } from "./Button";
