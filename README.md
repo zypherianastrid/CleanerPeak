@@ -105,7 +105,7 @@ pnpm tauri dev
   <img src="https://img.shields.io/badge/Tauri_2-24C8D8?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/SQLite_(rusqlite)-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
-  <img src="https://img.shields.io/badge/Windows_Win32_%2F_WIC-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Win32 / WIC" />
+  <img src="https://img.shields.io/badge/Windows_Win32_%2F_WIC-0078D4?style=for-the-badge&logo=rust&logoColor=white" alt="Windows Win32 / WIC" />
   <img src="https://img.shields.io/badge/NSIS_x64-12161B?style=for-the-badge&logo=nsis&logoColor=white" alt="NSIS" />
 </p>
 
@@ -130,7 +130,7 @@ pnpm tauri dev
   <img src="https://img.shields.io/badge/pnpm-F69220?style=for-the-badge&logo=pnpm&logoColor=white" alt="pnpm" />
   <img src="https://img.shields.io/badge/ESLint-4B32C3?style=for-the-badge&logo=eslint&logoColor=white" alt="ESLint" />
   <img src="https://img.shields.io/badge/Prettier-F7B93E?style=for-the-badge&logo=prettier&logoColor=1A202C" alt="Prettier" />
-  <img src="https://img.shields.io/badge/Playwright_%2B_axe--core-2EAD33?style=for-the-badge&logo=playwright&logoColor=white" alt="Playwright" />
+  <img src="https://img.shields.io/badge/Python_%2B_Playwright-2EAD33?style=for-the-badge&logo=python&logoColor=white" alt="Python + Playwright" />
 </p>
 
 | Layer                           | Technologies Used                                                                                                                                                                                                                       |
