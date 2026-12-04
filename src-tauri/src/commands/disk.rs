@@ -3,12 +3,14 @@ use tauri_specta::Event;
 
 use crate::error::AppError;
 use crate::models::disk::{
-    DiskAnalysisResult, DriveInfo, DuplicateScanProgressEvent, DuplicateScanResult,
-    EmptyOrBrokenItem, LargeOldFileItem, ShredMethod, ShredReport, WipeFreeSpaceReport,
+    CommonFolderPreset, DiskAnalysisResult, DriveInfo, DuplicateScanProgressEvent,
+    DuplicateScanResult, EmptyOrBrokenItem, FolderSizeReport, LargeOldFileItem, ShredMethod,
+    ShredReport, WipeFreeSpaceReport,
 };
 use crate::modules::disk_analyzer::{
     analyze_disk_sync, delete_empty_folders_sync, find_empty_and_broken_sync,
-    find_large_and_old_files_sync, list_drives_sync,
+    find_large_and_old_files_sync, get_common_folder_presets_sync, inspect_folder_size_sync,
+    list_drives_sync, move_items_to_trash_sync, open_path_in_explorer_sync,
 };
 use crate::modules::duplicates::scan_duplicates_sync;
 use crate::modules::shredder::{shred_files_sync, wipe_free_space_sync};
@@ -114,4 +116,40 @@ pub async fn wipe_free_space(
     })
     .await
     .map_err(|e| AppError::Internal(format!("Free space wiper panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_folder_size(
+    root_path: String,
+    exclusions: Vec<String>,
+) -> Result<FolderSizeReport, AppError> {
+    tokio::task::spawn_blocking(move || inspect_folder_size_sync(&root_path, &exclusions))
+        .await
+        .map_err(|e| AppError::Internal(format!("Folder size scan panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_common_folder_presets() -> Vec<CommonFolderPreset> {
+    get_common_folder_presets_sync()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_path_in_explorer(path: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || open_path_in_explorer_sync(&path))
+        .await
+        .map_err(|e| AppError::Internal(format!("Explorer launch panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn move_items_to_trash(
+    paths: Vec<String>,
+    exclusions: Vec<String>,
+) -> Result<u32, AppError> {
+    tokio::task::spawn_blocking(move || move_items_to_trash_sync(&paths, &exclusions))
+        .await
+        .map_err(|e| AppError::Internal(format!("Trash move panicked: {e}")))?
 }

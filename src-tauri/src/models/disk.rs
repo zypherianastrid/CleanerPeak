@@ -134,3 +134,51 @@ pub struct WipeFreeSpaceReport {
     pub wiped_bytes: u64,
     pub dry_run: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct FolderSizeItem {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    #[specta(type = f64)]
+    pub size_bytes: u64,
+    pub percentage: f64,
+    pub file_count: u32,
+    pub folder_count: u32,
+    #[specta(type = f64)]
+    pub modified_unix: u64,
+    pub extension: String,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct FileTypeBreakdown {
+    pub category: String,
+    #[specta(type = f64)]
+    pub size_bytes: u64,
+    pub file_count: u32,
+    pub percentage: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct FolderSizeReport {
+    pub root_path: String,
+    pub parent_path: Option<String>,
+    #[specta(type = f64)]
+    pub total_size_bytes: u64,
+    pub total_files: u32,
+    pub total_folders: u32,
+    #[specta(type = f64)]
+    pub scan_ms: u64,
+    pub truncated: bool,
+    pub is_protected: bool,
+    pub items: Vec<FolderSizeItem>,
+    pub breakdown: Vec<FileTypeBreakdown>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct CommonFolderPreset {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}

@@ -37,6 +37,10 @@ export const commands = {
 	scanDuplicates: (rootPath: string, minSizeKb: number, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<DuplicateScanResult>("scan_duplicates", { rootPath, minSizeKb, exclusions }, options),
 	shredFiles: (paths: string[], method: ShredMethod, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<ShredReport>("shred_files", { paths, method, exclusions }, options),
 	wipeFreeSpace: (driveRoot: string, maxBytesMb: number, method: ShredMethod, dryRun: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WipeFreeSpaceReport>("wipe_free_space", { driveRoot, maxBytesMb, method, dryRun }, options),
+	inspectFolderSize: (rootPath: string, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<FolderSizeReport_Serialize>("inspect_folder_size", { rootPath, exclusions }, options),
+	getCommonFolderPresets: (options?: InvokeOptions) => __TAURI_INVOKE<CommonFolderPreset[]>("get_common_folder_presets", undefined, options),
+	openPathInExplorer: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_path_in_explorer", { path }, options),
+	moveItemsToTrash: (paths: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("move_items_to_trash", { paths, exclusions }, options),
 	listStartupEntries: (options?: InvokeOptions) => __TAURI_INVOKE<StartupOverview>("list_startup_entries", undefined, options),
 	toggleStartupEntry: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_startup_entry", { id, enabled }, options),
 	listProcesses: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessOverview>("list_processes", undefined, options),
@@ -271,6 +275,12 @@ export type CleaningHistoryEntry = {
 	bytes_freed: number | null,
 };
 
+export type CommonFolderPreset = {
+	id: string,
+	label: string,
+	path: string,
+};
+
 export type ContextMenuEntry = {
 	id: string,
 	name: string,
@@ -359,6 +369,13 @@ export type ExportReportResult = {
 	preview_content: string,
 };
 
+export type FileTypeBreakdown = {
+	category: string,
+	size_bytes: number | null,
+	file_count: number,
+	percentage: number | null,
+};
+
 export type FixRegistryReport = FixRegistryReport_Serialize | FixRegistryReport_Deserialize;
 
 export type FixRegistryReport_Deserialize = {
@@ -373,6 +390,47 @@ export type FixRegistryReport_Serialize = {
 	dry_run: boolean,
 	fixed_count: number,
 	failed_count: number,
+};
+
+export type FolderSizeItem = {
+	name: string,
+	path: string,
+	is_dir: boolean,
+	size_bytes: number | null,
+	percentage: number | null,
+	file_count: number,
+	folder_count: number,
+	modified_unix: number | null,
+	extension: string,
+	category: string,
+};
+
+export type FolderSizeReport = FolderSizeReport_Serialize | FolderSizeReport_Deserialize;
+
+export type FolderSizeReport_Deserialize = {
+	root_path: string,
+	parent_path?: string | null,
+	total_size_bytes: number | null,
+	total_files: number,
+	total_folders: number,
+	scan_ms: number | null,
+	truncated: boolean,
+	is_protected: boolean,
+	items: FolderSizeItem[],
+	breakdown: FileTypeBreakdown[],
+};
+
+export type FolderSizeReport_Serialize = {
+	root_path: string,
+	parent_path: string | null,
+	total_size_bytes: number | null,
+	total_files: number,
+	total_folders: number,
+	scan_ms: number | null,
+	truncated: boolean,
+	is_protected: boolean,
+	items: FolderSizeItem[],
+	breakdown: FileTypeBreakdown[],
 };
 
 export type GamingModeStatus = GamingModeStatus_Serialize | GamingModeStatus_Deserialize;
