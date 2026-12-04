@@ -64,13 +64,8 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn canonical_key(path: &Path) -> String {
-    let resolved = if path.exists() {
-        std::fs::canonicalize(path).unwrap_or_else(|_| normalize_lexical(path))
-    } else {
-        normalize_lexical(path)
-    };
-    let clean = normalize_lexical(&resolved);
+fn lexical_key(path: &Path) -> String {
+    let clean = normalize_lexical(path);
     let text = clean.to_string_lossy().replace('/', "\\");
     #[cfg(target_os = "windows")]
     {
@@ -85,6 +80,15 @@ fn canonical_key(path: &Path) -> String {
             unix.trim_end_matches('/').to_string()
         }
     }
+}
+
+fn canonical_key(path: &Path) -> String {
+    let resolved = if path.exists() {
+        std::fs::canonicalize(path).unwrap_or_else(|_| normalize_lexical(path))
+    } else {
+        normalize_lexical(path)
+    };
+    lexical_key(&resolved)
 }
 
 fn is_path_equal_or_descendant(candidate: &str, root: &str) -> bool {
@@ -104,7 +108,7 @@ fn is_path_equal_or_descendant(candidate: &str, root: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(sep))
 }
 
-fn is_drive_or_system_root(key: &str) -> bool {
+fn is_drive_or_system_root(key: &str, system_root_key: Option<&str>) -> bool {
     #[cfg(target_os = "windows")]
     {
         // [OPTIMASI-#1] Dynamically block Windows system root & ProgramData regardless of drive letter
@@ -117,8 +121,7 @@ fn is_drive_or_system_root(key: &str) -> bool {
         {
             return true;
         }
-        if let Ok(sys_root) = std::env::var("SystemRoot") {
-            let root_key = canonical_key(Path::new(&sys_root));
+        if let Some(root_key) = system_root_key {
             if key == root_key {
                 return true;
             }
@@ -127,45 +130,90 @@ fn is_drive_or_system_root(key: &str) -> bool {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = system_root_key;
         key == "/" || key == "/home" || key == "/users"
     }
 }
 
-#[cfg(target_os = "windows")]
-fn is_dynamic_windows_protected(key: &str) -> bool {
-    // [OPTIMASI-#1] Protect dynamic OS paths when Windows is not installed on C:
-    if let Ok(sys_root) = std::env::var("SystemRoot") {
-        let root_key = canonical_key(Path::new(&sys_root));
-        for sub in ["system32", "syswow64", "winsxs", "boot", "servicing", "fonts", "systemapps"] {
-            if is_path_equal_or_descendant(key, &format!("{root_key}\\{sub}")) {
-                return true;
+fn collect_protected_prefixes() -> (Option<String>, Option<String>, Vec<String>) {
+    let mut prefixes: Vec<String> = HARDCODED_PROTECTED_PREFIXES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+    #[cfg(target_os = "windows")]
+    let system_root_key = std::env::var("SystemRoot")
+        .ok()
+        .map(|sys_root| canonical_key(Path::new(&sys_root)));
+    #[cfg(not(target_os = "windows"))]
+    let system_root_key: Option<String> = None;
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(ref root_key) = system_root_key {
+            for sub in [
+                "system32",
+                "syswow64",
+                "winsxs",
+                "boot",
+                "servicing",
+                "fonts",
+                "systemapps",
+            ] {
+                prefixes.push(format!("{root_key}\\{sub}"));
+            }
+        }
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(val) = std::env::var(env_key) {
+                let pf_key = canonical_key(Path::new(&val));
+                if !pf_key.is_empty() {
+                    prefixes.push(pf_key);
+                }
             }
         }
     }
-    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Ok(val) = std::env::var(env_key) {
-            let pf_key = canonical_key(Path::new(&val));
-            if is_path_equal_or_descendant(key, &pf_key) {
-                return true;
+
+    let home_key = dirs::home_dir().map(|home| {
+        for folder in ["documents", "desktop", "pictures", "videos", "music"] {
+            let personal = canonical_key(&home.join(folder));
+            if !personal.is_empty() {
+                prefixes.push(personal);
             }
         }
-    }
-    false
+        canonical_key(&home)
+    });
+
+    (system_root_key, home_key, prefixes)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SafetyGuard {
+    system_root_key: Option<String>,
+    home_key: Option<String>,
+    protected_prefixes: Vec<String>,
     user_exclusions: Vec<String>,
+}
+
+impl Default for SafetyGuard {
+    fn default() -> Self {
+        Self::new(&[])
+    }
 }
 
 impl SafetyGuard {
     pub fn new(exclusions: &[String]) -> Self {
+        let (system_root_key, home_key, protected_prefixes) = collect_protected_prefixes();
         let user_exclusions = exclusions
             .iter()
             .map(|raw| canonical_key(Path::new(raw)))
             .filter(|k| !k.is_empty())
             .collect();
-        Self { user_exclusions }
+        Self {
+            system_root_key,
+            home_key,
+            protected_prefixes,
+            user_exclusions,
+        }
     }
 
     /// Returns `true` if `path` is hardcoded protected, a sensitive directory,
@@ -184,40 +232,41 @@ impl SafetyGuard {
         self.is_protected_resolved(path)
     }
 
+    /// Fast hot-loop check for entries yielded by a `WalkDir` with `follow_links(false)`.
+    /// Falls back to full canonical symlink resolution when `is_symlink` is true.
+    pub fn is_protected_walk_entry(&self, path: &Path, is_symlink: bool) -> bool {
+        if is_symlink {
+            return self.is_protected(path);
+        }
+        let key = lexical_key(path);
+        self.is_protected_key_and_normalized(&key, &normalize_lexical(path))
+    }
+
     fn is_protected_resolved(&self, path: &Path) -> bool {
         let key = canonical_key(path);
-        if key.is_empty() || is_drive_or_system_root(&key) {
+        let normalized = normalize_lexical(path);
+        self.is_protected_key_and_normalized(&key, &normalized)
+    }
+
+    fn is_protected_key_and_normalized(&self, key: &str, normalized: &Path) -> bool {
+        if key.is_empty() || is_drive_or_system_root(key, self.system_root_key.as_deref()) {
             return true;
         }
 
-        // Check hardcoded OS-critical subtrees
-        for prefix in HARDCODED_PROTECTED_PREFIXES {
-            if is_path_equal_or_descendant(&key, prefix) {
+        // Check hardcoded + dynamic OS-critical + personal folders (precomputed once)
+        for prefix in &self.protected_prefixes {
+            if is_path_equal_or_descendant(key, prefix) {
                 return true;
             }
         }
 
-        #[cfg(target_os = "windows")]
-        if is_dynamic_windows_protected(&key) {
-            return true;
-        }
-
-        // Protect user profile root and standard personal directories
-        if let Some(home) = dirs::home_dir() {
-            let home_key = canonical_key(&home);
+        if let Some(ref home_key) = self.home_key {
             if key == home_key {
                 return true;
-            }
-            for folder in ["documents", "desktop", "pictures", "videos", "music"] {
-                let personal = canonical_key(&home.join(folder));
-                if is_path_equal_or_descendant(&key, &personal) {
-                    return true;
-                }
             }
         }
 
         // Block sensitive credential directories/files anywhere
-        let normalized = normalize_lexical(path);
         for component in normalized.components() {
             if let Component::Normal(name) = component {
                 let lower = name.to_string_lossy().to_ascii_lowercase();
@@ -229,7 +278,7 @@ impl SafetyGuard {
 
         // Check user exclusions
         for exclusion in &self.user_exclusions {
-            if is_path_equal_or_descendant(&key, exclusion) {
+            if is_path_equal_or_descendant(key, exclusion) {
                 return true;
             }
         }
@@ -284,5 +333,17 @@ mod tests {
     fn normalizes_parent_segments_lexically() {
         let p = normalize_lexical(&PathBuf::from(r"C:\Windows\Temp\sub\..\..\System32"));
         assert_eq!(p, PathBuf::from(r"C:\Windows\System32"));
+    }
+
+    #[test]
+    fn walk_entry_matches_full_protection_rules() {
+        let guard = SafetyGuard::new(&[r"C:\Temp\Excluded".to_string()]);
+        assert!(guard.is_protected_walk_entry(&PathBuf::from(r"C:\Windows\System32\cmd.exe"), false));
+        assert!(guard.is_protected_walk_entry(&PathBuf::from(r"C:\Users\demo\.ssh\config"), false));
+        assert!(guard.is_protected_walk_entry(&PathBuf::from(r"C:\Temp\Excluded\data.log"), false));
+        assert!(!guard.is_protected_walk_entry(
+            &std::env::temp_dir().join("safe_temp_item.tmp"),
+            false
+        ));
     }
 }

@@ -111,12 +111,15 @@ where
                     break;
                 }
 
-                let Some(root_path) = expand_target_path(&rule.path) else {
+                let Some(raw_root) = expand_target_path(&rule.path) else {
                     continue;
                 };
-                if !root_path.exists() {
+                if !raw_root.exists() {
                     continue;
                 }
+                let root_path = std::fs::canonicalize(&raw_root)
+                    .map(|p| crate::modules::safety::normalize_lexical(&p))
+                    .unwrap_or(raw_root);
                 if guard.is_protected(&root_path) {
                     skipped_protected.fetch_add(1, Ordering::Relaxed);
                     continue;
@@ -136,7 +139,14 @@ where
                     .max_depth(max_depth)
                     .follow_links(false)
                     .into_iter()
-                    .filter_entry(|e| !guard.is_protected(e.path()))
+                    .filter_entry(|e| {
+                        let protected = guard
+                            .is_protected_walk_entry(e.path(), e.file_type().is_symlink());
+                        if protected {
+                            skipped_protected.fetch_add(1, Ordering::Relaxed);
+                        }
+                        !protected
+                    })
                 {
                     if control.wait_or_cancelled() {
                         break;
@@ -150,11 +160,6 @@ where
                     }
 
                     let path = entry.path();
-                    if guard.is_protected(path) {
-                        skipped_protected.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-
                     let Ok(meta) = entry.metadata() else {
                         continue;
                     };
