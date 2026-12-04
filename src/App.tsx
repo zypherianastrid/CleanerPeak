@@ -4,8 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
   Copy,
+  FolderKanban,
   Languages,
   Monitor,
+  Package,
   Palette,
   PieChart,
   Settings,
@@ -34,6 +36,9 @@ import { HealthCheckPage } from "@/features/health/HealthCheckPage";
 
 const DiskAnalyzerPage = lazy(() =>
   import("@/features/disk/DiskAnalyzerPage").then((m) => ({ default: m.DiskAnalyzerPage })),
+);
+const FolderSizePage = lazy(() =>
+  import("@/features/foldersize/FolderSizePage").then((m) => ({ default: m.FolderSizePage })),
 );
 const DuplicatesPage = lazy(() =>
   import("@/features/duplicates/DuplicatesPage").then((m) => ({ default: m.DuplicatesPage })),
@@ -152,6 +157,12 @@ function AppShell() {
         icon: <PieChart className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
+        id: "folder-size",
+        label: t("nav.folderSize"),
+        path: "/folder-size",
+        icon: <FolderKanban className="h-[18px] w-[18px]" aria-hidden="true" />,
+      },
+      {
         id: "duplicates",
         label: t("nav.duplicates"),
         path: "/duplicates",
@@ -162,6 +173,12 @@ function AppShell() {
         label: t("nav.startup"),
         path: "/startup",
         icon: <Zap className="h-[18px] w-[18px]" aria-hidden="true" />,
+      },
+      {
+        id: "apps",
+        label: t("nav.appManager"),
+        path: "/apps",
+        icon: <Package className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
         id: "monitor",
@@ -214,9 +231,17 @@ function AppShell() {
         id: "nav-uninstaller",
         label: t("commandPalette.uninstaller"),
         group: t("commandPalette.navigation"),
-        icon: <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />,
-        keywords: ["uninstall", "apps", "winget", "update"],
-        onSelect: () => navigate("/uninstaller"),
+        icon: <Package className="h-[18px] w-[18px]" aria-hidden="true" />,
+        keywords: ["uninstall", "apps", "manager", "winget", "update"],
+        onSelect: () => navigate("/apps"),
+      },
+      {
+        id: "nav-folder-size",
+        label: t("commandPalette.folderSize"),
+        group: t("commandPalette.navigation"),
+        icon: <FolderKanban className="h-[18px] w-[18px]" aria-hidden="true" />,
+        keywords: ["folder", "size", "directory", "storage", "files"],
+        onSelect: () => navigate("/folder-size"),
       },
       {
         id: "nav-showcase",
@@ -301,7 +326,7 @@ function AppShell() {
       <Box className="flex min-h-0 flex-1">
         <Sidebar
           items={navItems}
-          activePath={location.pathname}
+          activePath={location.pathname === "/uninstaller" ? "/apps" : location.pathname}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
           onNavigate={(path) => navigate(path)}
@@ -318,9 +343,11 @@ function AppShell() {
                 <Route path="/privacy" element={<PrivacyPage />} />
                 <Route path="/registry" element={<RegistryPage />} />
                 <Route path="/disk" element={<DiskAnalyzerPage />} />
+                <Route path="/folder-size" element={<FolderSizePage />} />
                 <Route path="/duplicates" element={<DuplicatesPage />} />
                 <Route path="/startup" element={<StartupPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
+                <Route path="/apps" element={<UninstallerPage />} />
                 <Route path="/uninstaller" element={<UninstallerPage />} />
                 <Route path="/monitor" element={<MonitorPage />} />
                 <Route path="/settings" element={<SettingsPage />} />

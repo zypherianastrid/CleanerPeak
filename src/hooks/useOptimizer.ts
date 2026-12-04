@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
+  type AppLeftoverSummary,
+  type BatchUpgradeItem,
   type ContextMenuEntry,
   type InstalledApp,
   type OutdatedApp,
@@ -133,54 +135,71 @@ const PREVIEW_PROCESSES: ProcessOverview = {
 
 const PREVIEW_APPS: InstalledApp[] = [
   {
-    id: "adobe-reader",
+    id: "HKLM:adobe-reader",
     name: "Adobe Reader",
     publisher: "Adobe",
     version: "24.002",
-    install_date: "Mar 2024",
+    install_date: "20240318",
     size_bytes: 671_088_640,
-    uninstall_string: "",
+    uninstall_string: '"C:\\Program Files\\Adobe\\Acrobat DC\\Setup.exe" /uninstall',
+    quiet_uninstall_string: '"C:\\Program Files\\Adobe\\Acrobat DC\\Setup.exe" /sAll /rs',
     install_location: "C:\\Program Files\\Adobe\\Acrobat DC",
+    install_source: "HKLM (64-bit)",
+    registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AdobeReader",
   },
   {
-    id: "ccleaner-free",
+    id: "HKLM:ccleaner-free",
     name: "CCleaner Free",
     publisher: "Piriform",
     version: "6.22",
-    install_date: "Jan 2023",
+    install_date: "20230112",
     size_bytes: 220_200_960,
-    uninstall_string: "",
+    uninstall_string: '"C:\\Program Files\\CCleaner\\uninst.exe"',
+    quiet_uninstall_string: '"C:\\Program Files\\CCleaner\\uninst.exe" /S',
     install_location: "C:\\Program Files\\CCleaner",
+    install_source: "HKLM (64-bit)",
+    registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CCleaner",
   },
   {
-    id: "zoom",
+    id: "HKCU:zoom",
     name: "Zoom Workplace",
     publisher: "Zoom",
     version: "6.1.0",
-    install_date: "Aug 2025",
+    install_date: "20250804",
     size_bytes: 398_458_880,
-    uninstall_string: "",
-    install_location: "C:\\Program Files\\Zoom",
+    uninstall_string: '"C:\\Users\\User\\AppData\\Roaming\\Zoom\\uninstall\\Installer.exe"',
+    quiet_uninstall_string:
+      '"C:\\Users\\User\\AppData\\Roaming\\Zoom\\uninstall\\Installer.exe" /uninstall /silent',
+    install_location: "C:\\Users\\User\\AppData\\Roaming\\Zoom\\bin",
+    install_source: "Current User",
+    registry_path: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ZoomUMX",
   },
   {
-    id: "vlc",
+    id: "HKLM:vlc",
     name: "VLC media player",
     publisher: "VideoLAN",
     version: "3.0.21",
-    install_date: "Feb 2025",
+    install_date: "20250214",
     size_bytes: 125_829_120,
-    uninstall_string: "",
+    uninstall_string: '"C:\\Program Files\\VideoLAN\\VLC\\uninstall.exe"',
+    quiet_uninstall_string: '"C:\\Program Files\\VideoLAN\\VLC\\uninstall.exe" /S',
     install_location: "C:\\Program Files\\VideoLAN\\VLC",
+    install_source: "HKLM (32-bit)",
+    registry_path:
+      "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VLC media player",
   },
   {
-    id: "notepadpp",
+    id: "HKLM:notepadpp",
     name: "Notepad++",
     publisher: "Notepad++ Team",
     version: "8.7.1",
-    install_date: "Nov 2025",
+    install_date: "20251101",
     size_bytes: 14_680_064,
-    uninstall_string: "",
+    uninstall_string: '"C:\\Program Files\\Notepad++\\uninstall.exe"',
+    quiet_uninstall_string: '"C:\\Program Files\\Notepad++\\uninstall.exe" /S',
     install_location: "C:\\Program Files\\Notepad++",
+    install_source: "HKLM (64-bit)",
+    registry_path: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++",
   },
 ];
 
@@ -402,63 +421,185 @@ export function useProcessOptimizer() {
   };
 }
 
+const PINNED_APPS_KEY = "cp_pinned_apps_v1";
+
+function loadPinnedApps(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_APPS_KEY);
+    if (!raw) return ["HKLM:notepadpp"];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export function useUninstallerAndUpdater() {
   const queryClient = useQueryClient();
   const protectedPaths = useAppStore((s) => s.protectedPaths);
-  const [selectedIds, setSelectedIds] = useState<string[]>(["adobe-reader"]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(["HKLM:adobe-reader"]);
+  const [pinnedIds, setPinnedIds] = useState<string[]>(loadPinnedApps);
   const [isWorking, setIsWorking] = useState(false);
 
   const appsQuery = useQuery({
     queryKey: ["installedApps"],
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<InstalledApp[]> =>
       isTauriRuntime() ? commands.listInstalledApps() : PREVIEW_APPS,
   });
 
   const updatesQuery = useQuery({
     queryKey: ["softwareUpdates"],
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<OutdatedApp[]> =>
       isTauriRuntime() ? commands.checkSoftwareUpdates() : PREVIEW_UPDATES,
   });
 
   const apps = appsQuery.data ?? PREVIEW_APPS;
 
-  const toggleApp = useCallback((id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+  const toggleApp = useCallback(
+    (id: string) => {
+      if (pinnedIds.includes(id)) return;
+      setSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      );
+    },
+    [pinnedIds],
+  );
+
+  const selectAllFiltered = useCallback(
+    (ids: string[]) => {
+      const selectable = ids.filter((id) => !pinnedIds.includes(id));
+      setSelectedIds(selectable);
+    },
+    [pinnedIds],
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
   }, []);
 
-  const uninstallSelected = useCallback(async () => {
-    setIsWorking(true);
-    try {
-      const targets = apps.filter((a) => selectedIds.includes(a.id));
-      let cleanedLeftovers = 0;
-
-      if (isTauriRuntime()) {
-        for (const app of targets) {
-          const leftovers = await commands.scanAppLeftovers(
-            app.name,
-            app.install_location,
-            protectedPaths,
-          );
-          if (leftovers.paths.length > 0) {
-            cleanedLeftovers += await commands.cleanAppLeftovers(leftovers.paths, protectedPaths);
-          }
-        }
-      } else {
-        await new Promise((r) => setTimeout(r, 250));
-        cleanedLeftovers = targets.length * 12;
+  const togglePinApp = useCallback((id: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id];
+      try {
+        localStorage.setItem(PINNED_APPS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
       }
+      return next;
+    });
+    setSelectedIds((prev) => prev.filter((item) => item !== id));
+  }, []);
 
-      queryClient.setQueryData<InstalledApp[]>(["installedApps"], (prev = PREVIEW_APPS) =>
-        prev.filter((a) => !selectedIds.includes(a.id)),
-      );
-      setSelectedIds([]);
-      return { removedApps: targets.length, cleanedLeftovers };
-    } finally {
-      setIsWorking(false);
-    }
-  }, [apps, protectedPaths, queryClient, selectedIds]);
+  const inspectAppLeftovers = useCallback(
+    async (app: InstalledApp): Promise<AppLeftoverSummary> => {
+      if (!isTauriRuntime()) {
+        return {
+          registry_keys: 2,
+          appdata_files: 18,
+          scheduled_tasks: 1,
+          paths: [
+            `C:\\Users\\User\\AppData\\Local\\${app.name}`,
+            `C:\\Users\\User\\AppData\\Roaming\\${app.name}`,
+          ],
+        };
+      }
+      return commands.scanAppLeftovers(app.name, app.install_location, protectedPaths);
+    },
+    [protectedPaths],
+  );
+
+  const cleanSingleAppLeftovers = useCallback(
+    async (paths: string[]): Promise<number> => {
+      setIsWorking(true);
+      try {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 200));
+          return paths.length * 9;
+        }
+        return await commands.cleanAppLeftovers(paths, protectedPaths);
+      } finally {
+        setIsWorking(false);
+      }
+    },
+    [protectedPaths],
+  );
+
+  const launchUninstaller = useCallback(
+    async (app: InstalledApp, silent: boolean): Promise<string> => {
+      setIsWorking(true);
+      try {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 200));
+          return `Simulated ${silent ? "silent " : ""}uninstall for ${app.name}`;
+        }
+        const msg = await commands.runAppUninstaller(
+          app.uninstall_string,
+          app.quiet_uninstall_string,
+          silent,
+        );
+        await queryClient.invalidateQueries({ queryKey: ["installedApps"] });
+        return msg;
+      } finally {
+        setIsWorking(false);
+      }
+    },
+    [queryClient],
+  );
+
+  const openInstallFolder = useCallback(async (installLocation: string) => {
+    if (!installLocation.trim()) return;
+    if (!isTauriRuntime()) return;
+    await commands.openPathInExplorer(installLocation);
+  }, []);
+
+  const uninstallSelected = useCallback(
+    async (silent = true) => {
+      setIsWorking(true);
+      try {
+        const targets = apps.filter((a) => selectedIds.includes(a.id) && !pinnedIds.includes(a.id));
+        let cleanedLeftovers = 0;
+
+        if (isTauriRuntime()) {
+          for (const app of targets) {
+            try {
+              await commands.runAppUninstaller(
+                app.uninstall_string,
+                app.quiet_uninstall_string,
+                silent,
+              );
+            } catch {
+              // continue leftover cleanup if uninstaller was cancelled/already gone
+            }
+            const leftovers = await commands.scanAppLeftovers(
+              app.name,
+              app.install_location,
+              protectedPaths,
+            );
+            if (leftovers.paths.length > 0) {
+              cleanedLeftovers += await commands.cleanAppLeftovers(leftovers.paths, protectedPaths);
+            }
+          }
+          await queryClient.invalidateQueries({ queryKey: ["installedApps"] });
+        } else {
+          await new Promise((r) => setTimeout(r, 250));
+          cleanedLeftovers = targets.length * 12;
+          queryClient.setQueryData<InstalledApp[]>(["installedApps"], (prev = PREVIEW_APPS) =>
+            prev.filter((a) => !selectedIds.includes(a.id)),
+          );
+        }
+
+        setSelectedIds([]);
+        return { removedApps: targets.length, cleanedLeftovers };
+      } finally {
+        setIsWorking(false);
+      }
+    },
+    [apps, pinnedIds, protectedPaths, queryClient, selectedIds],
+  );
 
   const upgradeApp = useCallback(
     async (packageId: string) => {
@@ -479,13 +620,61 @@ export function useUninstallerAndUpdater() {
     [queryClient],
   );
 
+  const upgradeAllApps = useCallback(
+    async (packageIds: string[]): Promise<BatchUpgradeItem[]> => {
+      if (packageIds.length === 0) return [];
+      setIsWorking(true);
+      try {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 300));
+          const results = packageIds.map((id) => ({
+            id,
+            success: true,
+            message: `Updated ${id}`,
+          }));
+          queryClient.setQueryData<OutdatedApp[]>(["softwareUpdates"], []);
+          return results;
+        }
+        const results = await commands.upgradeAllSoftware(packageIds);
+        const succeeded = new Set(results.filter((r) => r.success).map((r) => r.id));
+        queryClient.setQueryData<OutdatedApp[]>(["softwareUpdates"], (prev = []) =>
+          prev.filter((u) => !succeeded.has(u.id)),
+        );
+        return results;
+      } finally {
+        setIsWorking(false);
+      }
+    },
+    [queryClient],
+  );
+
+  const refreshApps = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["installedApps"] });
+  }, [queryClient]);
+
+  const refreshUpdates = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["softwareUpdates"] });
+  }, [queryClient]);
+
   return {
     apps,
     updates: updatesQuery.data ?? PREVIEW_UPDATES,
     selectedIds,
+    pinnedIds,
+    isLoading: appsQuery.isLoading,
     isWorking,
     toggleApp,
+    selectAllFiltered,
+    clearSelection,
+    togglePinApp,
+    inspectAppLeftovers,
+    cleanSingleAppLeftovers,
+    launchUninstaller,
+    openInstallFolder,
     uninstallSelected,
     upgradeApp,
+    upgradeAllApps,
+    refreshApps,
+    refreshUpdates,
   };
 }
