@@ -26,7 +26,7 @@
   --cp-warning-fg: #f5c26b;
   --cp-danger-bg: #2b1a1a;
   --cp-danger-fg: #ff8a80;
-  --cp-danger-solid: #ef4444;
+  --cp-danger-solid: #c92121;
   --cp-danger-solid-fg: #ffffff;
 
   /* Spacing & shape tokens */
@@ -59,11 +59,11 @@
   --cp-text-muted: #4a5560;
   --cp-text-inverse: #04201a;
 
-  --cp-accent: #2dd4a7;
-  --cp-accent-hover: #24c398;
-  --cp-accent-fg: #04201a;
-  --cp-accent-tint: #daf5ec;
-  --cp-accent-glow: rgba(45, 212, 167, 0.28);
+  --cp-accent: #0a6c52;
+  --cp-accent-hover: #085742;
+  --cp-accent-fg: #ffffff;
+  --cp-accent-tint: #dcf6ed;
+  --cp-accent-glow: rgba(10, 108, 82, 0.22);
 
   --cp-warning-bg: #fef3dc;
   --cp-warning-fg: #9a5b08;
@@ -95,11 +95,11 @@
     --cp-text-muted: #4a5560;
     --cp-text-inverse: #04201a;
 
-    --cp-accent: #2dd4a7;
-    --cp-accent-hover: #24c398;
-    --cp-accent-fg: #04201a;
-    --cp-accent-tint: #daf5ec;
-    --cp-accent-glow: rgba(45, 212, 167, 0.28);
+    --cp-accent: #0a6c52;
+    --cp-accent-hover: #085742;
+    --cp-accent-fg: #ffffff;
+    --cp-accent-tint: #dcf6ed;
+    --cp-accent-glow: rgba(10, 108, 82, 0.22);
 
     --cp-warning-bg: #fef3dc;
     --cp-warning-fg: #9a5b08;
