@@ -42,7 +42,7 @@ export function Checkbox({
       aria-label={!label ? (ariaLabel ?? "Select item") : undefined}
       aria-labelledby={label ? labelId : undefined}
       className={cn(
-        "peer inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-150 cursor-pointer",
+        "peer inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-150 cursor-pointer",
         "border-[var(--cp-border-strong)] bg-[var(--cp-bg-canvas)]",
         "hover:border-[var(--cp-accent)]",
         "data-[state=checked]:border-[var(--cp-accent)] data-[state=checked]:bg-[var(--cp-accent)]",
