@@ -95,6 +95,11 @@ assert not axe_bad, f"axe-core serious/critical violations: {axe_bad}"
 small = data.get("small_viewport", {})
 assert not small.get("settings_light_axe"), f"Light settings axe violations: {small.get('settings_light_axe')}"
 assert not small.get("health_light_axe"), f"Light health axe violations: {small.get('health_light_axe')}"
+assert not small.get("folder_size_dom", {}).get("horizontalOverflow"), "800x500 Folder Size horizontal overflow"
+
+center = data.get("duplicates_empty_centering")
+assert center and abs(center["dx"]) <= 6 and abs(center["dy"]) <= 6, f"EmptyState not centered: {center}"
+assert "apps" in data["routes"] and "folder_size" in data["routes"], "New routes missing from QA run"
 
 unlabeled = {k: v["dom"]["unlabeledInteractive"] for k, v in data["routes"].items() if v["dom"]["unlabeledInteractive"]}
 assert not unlabeled, f"Unlabeled interactive controls: {unlabeled}"

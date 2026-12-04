@@ -6,6 +6,8 @@ use cleanerpeak_lib::models::platform::ExportFormat;
 use cleanerpeak_lib::modules::cleaner_defs::parse_toml_definitions;
 use cleanerpeak_lib::modules::disk_analyzer::{
     analyze_disk_sync, find_empty_and_broken_sync, find_large_and_old_files_sync,
+    get_common_folder_presets_sync, inspect_folder_size_sync, move_items_to_trash_sync,
+    open_path_in_explorer_sync,
 };
 use cleanerpeak_lib::modules::duplicates::scan_duplicates_sync;
 use cleanerpeak_lib::modules::e2e::{is_e2e_mode, resolve_app_data_dir};
@@ -14,8 +16,8 @@ use cleanerpeak_lib::modules::monitor::{
     list_power_plans_sync, list_smart_drives_sync, HistoryStore, MonitorState,
 };
 use cleanerpeak_lib::modules::optimizer::{
-    is_valid_service_name, is_valid_winget_id, list_processes_sync, list_startup_entries_sync,
-    optimize_ram_sync, scan_app_leftovers_sync,
+    is_valid_service_name, is_valid_winget_id, list_installed_apps_sync, list_processes_sync,
+    list_startup_entries_sync, optimize_ram_sync, parse_uninstall_command, scan_app_leftovers_sync,
 };
 use cleanerpeak_lib::modules::platform::{
     export_report_sync, export_settings_profile_sync, import_settings_profile_sync,
@@ -166,4 +168,48 @@ fn qa_health_optimizer_monitor_and_platform_exports() {
     let _ = is_e2e_mode();
     let _ = resolve_app_data_dir();
     let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn qa_folder_size_and_app_manager_backend() {
+    let root = std::env::temp_dir().join(format!("cp_qa_fsize_{}", uuid::Uuid::new_v4()));
+    let media = root.join("Media");
+    let docs = root.join("Docs");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(media.join("clip.mp4"), vec![1u8; 4096]).unwrap();
+    std::fs::write(docs.join("readme.md"), vec![2u8; 1024]).unwrap();
+    let trash_target = root.join("discard.zip");
+    std::fs::write(&trash_target, vec![3u8; 2048]).unwrap();
+
+    let report = inspect_folder_size_sync(&root.to_string_lossy(), &[]).unwrap();
+    assert_eq!(report.total_size_bytes, 7168);
+    assert_eq!(report.total_files, 3);
+    assert_eq!(report.total_folders, 2);
+    assert!(!report.is_protected);
+    assert!(report.breakdown.iter().any(|b| b.category == "Video"));
+
+    // Trash helper protects System32 and moves allowed items
+    let moved = move_items_to_trash_sync(
+        &[
+            trash_target.to_string_lossy().to_string(),
+            r"C:\Windows\System32\notepad.exe".to_string(),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(moved, 1);
+    assert!(!trash_target.exists());
+    assert!(PathBuf::from(r"C:\Windows\System32\notepad.exe").exists());
+
+    assert!(!get_common_folder_presets_sync().is_empty());
+    assert!(open_path_in_explorer_sync(r"C:\NonExistent_QA_Path_999").is_err());
+
+    // App Manager uninstall parser + Windows Uninstall inventory read
+    let apps = list_installed_apps_sync().unwrap();
+    assert!(!apps.is_empty());
+    assert!(parse_uninstall_command(r#""C:\Program Files\Demo\uninst.exe" /S"#).is_some());
+    assert!(parse_uninstall_command("cmd.exe /c del *").is_none());
+
+    let _ = std::fs::remove_dir_all(root);
 }

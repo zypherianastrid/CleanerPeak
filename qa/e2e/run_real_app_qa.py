@@ -25,8 +25,10 @@ ROUTES = [
     ("privacy", "/privacy"),
     ("registry", "/registry"),
     ("disk", "/disk"),
+    ("folder_size", "/folder-size"),
     ("duplicates", "/duplicates"),
     ("startup", "/startup"),
+    ("apps", "/apps"),
     ("processes", "/processes"),
     ("uninstaller", "/uninstaller"),
     ("monitor", "/monitor"),
@@ -174,7 +176,7 @@ def audit_all_pages(page, mode: str, snaps: ScreenshotHelper, report_data: dict)
     page.wait_for_timeout(200)
 
     # Edge case: Open Protected Paths modal -> empty input & long unicode/emoji input -> Esc
-    page.get_by_role("button", name="Manage").first.click()
+    page.get_by_role("button", name="Manage", exact=True).first.click()
     dlg = page.get_by_role("dialog")
     dlg.wait_for(state="visible")
     dlg.get_by_role("button", name="Add").click()  # empty submit should be safe no-op
@@ -195,12 +197,59 @@ def audit_all_pages(page, mode: str, snaps: ScreenshotHelper, report_data: dict)
     page.wait_for_timeout(300)
     snaps.snap(page, "after_quick_clean_shortcut")
 
+    # Feature QA 1: EmptyState vertical + horizontal centering inside Duplicate Finder Card
+    page.evaluate("() => { window.location.hash = '#/duplicates'; }")
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Move to quarantine").click()
+    dlg_dup = page.get_by_role("dialog")
+    dlg_dup.wait_for(state="visible")
+    dlg_dup.get_by_role("button", name="Move to quarantine").click()
+    page.get_by_text("No duplicate files remaining.").wait_for(state="visible")
+    page.wait_for_timeout(200)
+    center_metrics = page.evaluate(
+        """() => {
+        const p = Array.from(document.querySelectorAll('p')).find(el => el.textContent.includes('No duplicate files remaining.'));
+        if (!p) return null;
+        const emptyBox = p.parentElement.getBoundingClientRect();
+        const cardBox = p.parentElement.parentElement.getBoundingClientRect();
+        const dx = (emptyBox.left + emptyBox.width / 2) - (cardBox.left + cardBox.width / 2);
+        const dy = (emptyBox.top + emptyBox.height / 2) - (cardBox.top + cardBox.height / 2);
+        return { dx: Math.round(dx * 10) / 10, dy: Math.round(dy * 10) / 10, cardH: Math.round(cardBox.height), emptyH: Math.round(emptyBox.height) };
+    }"""
+    )
+    snaps.snap(page, "duplicates_empty_centered")
+
+    # Feature QA 2: App Manager inspector drawer, leftover scan, search, & updates tab
+    page.evaluate("() => { window.location.hash = '#/apps'; }")
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Inspect Adobe Reader").click()
+    page.get_by_role("button", name="Scan leftovers").click()
+    page.get_by_text("AppData\\Local\\Adobe Reader").wait_for(state="visible")
+    page.wait_for_timeout(200)
+    snaps.snap(page, "apps_inspector")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+
+    # Feature QA 3: Folder Size category filter & subfolder drill-down + 800x500 overflow check
+    page.evaluate("() => { window.location.hash = '#/folder-size'; }")
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Installers & ISOs", exact=True).click()
+    page.wait_for_timeout(300)
+    snaps.snap(page, "folder_size_drilldown")
+    page.set_viewport_size({"width": 800, "height": 500})
+    page.wait_for_timeout(250)
+    small_folder_size_dom = run_dom_audit(page)
+    snaps.snap(page, "folder_size_800x500")
+    page.set_viewport_size({"width": 1280, "height": 800})
+
     report_data["small_viewport"] = {
         "health_dom": small_health_dom,
         "junk_dom": small_junk_dom,
+        "folder_size_dom": small_folder_size_dom,
         "settings_light_axe": axe_settings_light["serious_or_critical"],
         "health_light_axe": axe_health_light["serious_or_critical"],
     }
+    report_data["duplicates_empty_centering"] = center_metrics
     report_data["large_viewport"] = {"monitor_dom": large_monitor_dom}
 
 

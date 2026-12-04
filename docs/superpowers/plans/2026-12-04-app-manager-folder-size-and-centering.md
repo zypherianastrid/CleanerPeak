@@ -9,11 +9,13 @@
 **Tech Stack:** Rust (`walkdir`, `rayon`, `winreg`, `tauri-plugin-dialog`, `tauri-specta`), React 19, TypeScript, Tailwind CSS v4, Radix UI, Lucide Icons, Playwright + `axe-core`.
 
 ## Global Constraints
+
 - `SafetyGuard` must block OS-critical prefixes and protected paths before any delete/quarantine/shred operation.
 - All interactive UI controls must pass `axe-core` (`0` serious/critical violations), `dom_scanner` (`0` unlabeled controls, `0` tiny targets `<20px`, `0` horizontal overflow), and `console.total_issues == 0` in both Dark and Light themes at `800x500`, `1280x800`, and `1920x1080`.
 - Existing routes (`/uninstaller`) and public bindings must remain backward-compatible.
 
 ## Review Focus
+
 - Empty state inside stretched grid cards must center vertically and horizontally (`DuplicatesPage`, `RegistryPage`, `UninstallerPage`, `DiskAnalyzerPage`).
 - Nonexistent or protected folder paths passed to `inspect_folder_size` or `open_path_in_explorer` must return crisp errors without panicking or launching arbitrary processes.
 - Malformed `UninstallString` values (unquoted spaces, `msiexec /I{GUID}`, missing exe) must parse safely without injection or crashes.
