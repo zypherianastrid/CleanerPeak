@@ -90,7 +90,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="rounded-[6px] px-1.5 py-0.5 text-xs text-[var(--cp-text-muted)] hover:bg-[var(--cp-bg-elevated)] hover:text-[var(--cp-text-primary)] cursor-pointer transition-colors"
+          className="min-h-[26px] rounded-[6px] px-2.5 py-1 text-xs text-[var(--cp-text-muted)] hover:bg-[var(--cp-bg-elevated)] hover:text-[var(--cp-text-primary)] cursor-pointer transition-colors"
         >
           {hintText}
         </button>

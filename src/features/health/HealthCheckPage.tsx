@@ -105,7 +105,7 @@ export function HealthCheckPage() {
 
         {/* Right: 4 KPI Cards + Recommendations */}
         <Stack gap="md" className="min-h-0">
-          <Grid cols={4} gap="md">
+          <Grid cols={2} gap="md" className="xl:grid-cols-4">
             <Card animateEntry>
               <Text variant="caption">{t("health.junkFiles")}</Text>
               <Text as="div" variant="stat" className="mt-1.5 mb-2.5">

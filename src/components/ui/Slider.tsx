@@ -71,7 +71,10 @@ export function Slider({
         <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-[var(--cp-border-subtle)]">
           <SliderPrimitive.Range className="absolute h-full rounded-full bg-[var(--cp-accent)]" />
         </SliderPrimitive.Track>
-        <SliderPrimitive.Thumb className="block h-4 w-4 rounded-full border-2 border-[var(--cp-accent)] bg-[var(--cp-bg-surface)] shadow-sm transition-transform duration-150 hover:scale-110 active:scale-95" />
+        <SliderPrimitive.Thumb
+          aria-label={ariaLabel ?? label ?? "Slider"}
+          className="block h-4 w-4 rounded-full border-2 border-[var(--cp-accent)] bg-[var(--cp-bg-surface)] shadow-sm transition-transform duration-150 hover:scale-110 active:scale-95"
+        />
       </SliderPrimitive.Root>
     </div>
   );

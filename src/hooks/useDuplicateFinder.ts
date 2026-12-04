@@ -15,7 +15,7 @@ function isTauriRuntime(): boolean {
 
 const PREVIEW_DUPLICATES: DuplicateScanResult = {
   total_duplicate_files: 6,
-  reclaimable_bytes: 7_301_444_403,
+  reclaimable_bytes: 2_639_894_944,
   groups: [
     {
       hash: "b3-holiday",
@@ -117,6 +117,8 @@ export function useDuplicateFinder() {
 
   const scanQuery = useQuery({
     queryKey: ["duplicatesScan", scanRoot],
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<DuplicateScanResult> => {
       if (!isTauriRuntime()) {
         return PREVIEW_DUPLICATES;

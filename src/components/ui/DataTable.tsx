@@ -74,7 +74,7 @@ export function DataTable<TData>({
                       <button
                         type="button"
                         onClick={header.column.getToggleSortingHandler()}
-                        className="inline-flex items-center gap-1.5 text-left hover:text-[var(--cp-text-primary)] cursor-pointer transition-colors"
+                        className="inline-flex min-h-[28px] items-center gap-1.5 rounded px-1.5 py-1 -mx-1.5 -my-1 text-left hover:text-[var(--cp-text-primary)] cursor-pointer transition-colors"
                       >
                         {flexRender(header.column.columnDef.header, header.getContext())}
                         {sorted === "asc" ? (

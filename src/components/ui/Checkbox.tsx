@@ -30,6 +30,7 @@ export function Checkbox({
 }: CheckboxProps) {
   const generatedId = useId();
   const checkboxId = id ?? generatedId;
+  const labelId = `${checkboxId}-label`;
 
   const box = (
     <CheckboxPrimitive.Root
@@ -38,9 +39,10 @@ export function Checkbox({
       defaultChecked={defaultChecked}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
-      aria-label={!label ? ariaLabel : undefined}
+      aria-label={!label ? (ariaLabel ?? "Select item") : undefined}
+      aria-labelledby={label ? labelId : undefined}
       className={cn(
-        "peer inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-150 cursor-pointer",
+        "peer inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-150 cursor-pointer",
         "border-[var(--cp-border-strong)] bg-[var(--cp-bg-canvas)]",
         "hover:border-[var(--cp-accent)]",
         "data-[state=checked]:border-[var(--cp-accent)] data-[state=checked]:bg-[var(--cp-accent)]",
@@ -75,6 +77,7 @@ export function Checkbox({
       <div className="pt-0.5">{box}</div>
       <div className="flex flex-col">
         <label
+          id={labelId}
           htmlFor={checkboxId}
           className="text-sm font-medium text-[var(--cp-text-primary)] cursor-pointer select-none"
         >

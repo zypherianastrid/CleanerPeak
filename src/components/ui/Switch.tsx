@@ -29,6 +29,7 @@ export function Switch({
 }: SwitchProps) {
   const generatedId = useId();
   const switchId = id ?? generatedId;
+  const labelId = `${switchId}-label`;
 
   const control = (
     <SwitchPrimitive.Root
@@ -38,6 +39,7 @@ export function Switch({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       aria-label={!label ? (ariaLabel ?? "Toggle") : undefined}
+      aria-labelledby={label ? labelId : undefined}
       className={cn(
         "group relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200",
         "bg-[var(--cp-switch-off)] data-[state=checked]:bg-[var(--cp-accent)]",
@@ -67,6 +69,7 @@ export function Switch({
     <div className={cn("flex items-center justify-between gap-4", className)}>
       <div className="flex flex-col">
         <label
+          id={labelId}
           htmlFor={switchId}
           className="text-sm font-medium text-[var(--cp-text-primary)] cursor-pointer select-none"
         >

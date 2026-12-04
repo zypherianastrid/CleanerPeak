@@ -167,6 +167,8 @@ export function useDiskTools() {
 
   const analysisQuery = useQuery({
     queryKey: ["diskAnalysis", currentPath],
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<DiskAnalysisResult> => {
       if (!isTauriRuntime()) {
         if (currentPath === "C:\\") return PREVIEW_ANALYSIS;
