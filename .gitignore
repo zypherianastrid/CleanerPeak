@@ -30,9 +30,15 @@ src-tauri/WixTools
 *.sln
 *.sw?
 
-# Test artifacts
+# Build & test artifacts
 __pycache__
 *.pyc
 .pytest_cache
 test-results
 playwright-report
+dist-installer
+*.tsbuildinfo
+qa/last_run_*.json
+qa/rust_*.log
+CleanerPeak UI Design-project
+CleanerPeak UI Design-project.zip
