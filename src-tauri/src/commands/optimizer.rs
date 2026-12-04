@@ -1,14 +1,14 @@
 use crate::error::AppError;
 use crate::models::optimizer::{
-    AppLeftoverSummary, ContextMenuEntry, InstalledApp, OutdatedApp, ProcessOverview,
-    RamOptimizeResult, ScheduledTaskEntry, StartupOverview, SystemServiceEntry,
+    AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry, InstalledApp, OutdatedApp,
+    ProcessOverview, RamOptimizeResult, ScheduledTaskEntry, StartupOverview, SystemServiceEntry,
 };
 use crate::modules::optimizer::{
     check_software_updates_sync, clean_leftover_paths_sync, list_context_menu_items_sync,
     list_installed_apps_sync, list_processes_sync, list_scheduled_tasks_sync, list_services_sync,
-    list_startup_entries_sync, optimize_ram_sync, scan_app_leftovers_sync,
-    set_service_start_mode_sync, terminate_process_sync, toggle_startup_entry_sync,
-    upgrade_software_sync,
+    list_startup_entries_sync, optimize_ram_sync, run_app_uninstaller_sync,
+    scan_app_leftovers_sync, set_service_start_mode_sync, terminate_process_sync,
+    toggle_startup_entry_sync, upgrade_all_software_sync, upgrade_software_sync,
 };
 
 #[tauri::command]
@@ -98,6 +98,28 @@ pub async fn upgrade_software(package_id: String) -> Result<String, AppError> {
     tokio::task::spawn_blocking(move || upgrade_software_sync(&package_id))
         .await
         .map_err(|e| AppError::Internal(format!("Winget upgrade panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn run_app_uninstaller(
+    uninstall_string: String,
+    quiet_uninstall_string: String,
+    silent: bool,
+) -> Result<String, AppError> {
+    tokio::task::spawn_blocking(move || {
+        run_app_uninstaller_sync(&uninstall_string, &quiet_uninstall_string, silent)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("App uninstaller panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn upgrade_all_software(package_ids: Vec<String>) -> Result<Vec<BatchUpgradeItem>, AppError> {
+    tokio::task::spawn_blocking(move || upgrade_all_software_sync(&package_ids))
+        .await
+        .map_err(|e| AppError::Internal(format!("Batch upgrade panicked: {e}")))
 }
 
 #[tauri::command]

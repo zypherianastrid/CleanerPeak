@@ -51,6 +51,8 @@ export const commands = {
 	cleanAppLeftovers: (paths: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("clean_app_leftovers", { paths, exclusions }, options),
 	checkSoftwareUpdates: (options?: InvokeOptions) => __TAURI_INVOKE<OutdatedApp[]>("check_software_updates", undefined, options),
 	upgradeSoftware: (packageId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("upgrade_software", { packageId }, options),
+	runAppUninstaller: (uninstallString: string, quietUninstallString: string, silent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("run_app_uninstaller", { uninstallString, quietUninstallString, silent }, options),
+	upgradeAllSoftware: (packageIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<BatchUpgradeItem[]>("upgrade_all_software", { packageIds }, options),
 	listServices: (options?: InvokeOptions) => __TAURI_INVOKE<SystemServiceEntry[]>("list_services", undefined, options),
 	setServiceStartMode: (name: string, startMode: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_service_start_mode", { name, startMode }, options),
 	listScheduledTasks: (options?: InvokeOptions) => __TAURI_INVOKE<ScheduledTaskEntry[]>("list_scheduled_tasks", undefined, options),
@@ -101,6 +103,12 @@ export type AppLeftoverSummary = {
 	appdata_files: number,
 	scheduled_tasks: number,
 	paths: string[],
+};
+
+export type BatchUpgradeItem = {
+	id: string,
+	success: boolean,
+	message: string,
 };
 
 export type BrowserId = "chrome" | "edge" | "firefox" | "brave" | "opera";
@@ -482,7 +490,10 @@ export type InstalledApp = {
 	install_date: string,
 	size_bytes: number | null,
 	uninstall_string: string,
+	quiet_uninstall_string: string,
 	install_location: string,
+	install_source: string,
+	registry_path: string,
 };
 
 export type LargeOldFileItem = {

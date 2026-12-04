@@ -74,7 +74,10 @@ pub struct InstalledApp {
     #[specta(type = f64)]
     pub size_bytes: u64,
     pub uninstall_string: String,
+    pub quiet_uninstall_string: String,
     pub install_location: String,
+    pub install_source: String,
+    pub registry_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -118,4 +121,11 @@ pub struct ContextMenuEntry {
     pub scope: String,
     pub registry_path: String,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct BatchUpgradeItem {
+    pub id: String,
+    pub success: bool,
+    pub message: String,
 }

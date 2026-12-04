@@ -7,9 +7,9 @@ use walkdir::WalkDir;
 use crate::error::AppError;
 use crate::models::cleaner::{CleanMode, CleanRequest, ScannedFileItem};
 use crate::models::optimizer::{
-    AppLeftoverSummary, ContextMenuEntry, InstalledApp, OutdatedApp, ProcessEntry, ProcessOverview,
-    RamOptimizeResult, ScheduledTaskEntry, StartupEntry, StartupImpact, StartupOverview,
-    StartupSource, SystemServiceEntry,
+    AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry, InstalledApp, OutdatedApp,
+    ProcessEntry, ProcessOverview, RamOptimizeResult, ScheduledTaskEntry, StartupEntry,
+    StartupImpact, StartupOverview, StartupSource, SystemServiceEntry,
 };
 use crate::modules::quarantine::QuarantineStore;
 use crate::modules::safety::SafetyGuard;
@@ -428,15 +428,27 @@ pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
     let mut seen = std::collections::HashSet::new();
 
     let hives = [
-        (RegKey::predef(HKEY_LOCAL_MACHINE), r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            RegKey::predef(HKEY_LOCAL_MACHINE),
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM (64-bit)",
+            "HKLM",
+        ),
         (
             RegKey::predef(HKEY_LOCAL_MACHINE),
             r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM (32-bit)",
+            "HKLM",
         ),
-        (RegKey::predef(HKEY_CURRENT_USER), r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            RegKey::predef(HKEY_CURRENT_USER),
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            "Current User",
+            "HKCU",
+        ),
     ];
 
-    for (root, path) in hives {
+    for (root, path, source_label, hive_name) in hives {
         let Ok(uninst) = root.open_subkey(path) else {
             continue;
         };
@@ -450,7 +462,9 @@ pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
             }
             let uninstall_string: String =
                 app_key.get_value("UninstallString").unwrap_or_default();
-            if uninstall_string.trim().is_empty() {
+            let quiet_uninstall_string: String =
+                app_key.get_value("QuietUninstallString").unwrap_or_default();
+            if uninstall_string.trim().is_empty() && quiet_uninstall_string.trim().is_empty() {
                 continue;
             }
             seen.insert(name.clone());
@@ -465,14 +479,17 @@ pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
             let size_kb: u32 = app_key.get_value("EstimatedSize").unwrap_or(0);
 
             apps.push(InstalledApp {
-                id: sub_name,
+                id: format!("{hive_name}:{sub_name}"),
                 name,
                 publisher,
                 version,
                 install_date,
                 size_bytes: u64::from(size_kb) * 1024,
                 uninstall_string,
+                quiet_uninstall_string,
                 install_location,
+                install_source: source_label.to_string(),
+                registry_path: format!(r"{hive_name}\{path}\{sub_name}"),
             });
         }
     }
@@ -680,6 +697,139 @@ pub fn upgrade_software_sync(package_id: &str) -> Result<String, AppError> {
     }
 }
 
+pub fn parse_uninstall_command(raw: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(['&', '|', ';', '>', '<', '`', '\n', '\r'])
+    {
+        return None;
+    }
+
+    let (exe, rest) = if let Some(stripped) = trimmed.strip_prefix('"') {
+        let close = stripped.find('"')?;
+        let exe_part = stripped[..close].trim().to_string();
+        let tail = stripped[close + 1..].trim();
+        (exe_part, tail)
+    } else if let Some(idx) = trimmed.to_ascii_lowercase().find(".exe") {
+        let end = idx + 4;
+        (trimmed[..end].trim().to_string(), trimmed[end..].trim())
+    } else {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let first = parts.next()?.trim().to_string();
+        let tail = parts.next().unwrap_or("").trim();
+        (first, tail)
+    };
+
+    if exe.is_empty() {
+        return None;
+    }
+
+    let exe_name = Path::new(&exe)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        exe_name.as_str(),
+        "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" | "wscript.exe"
+            | "cscript.exe"
+    ) {
+        return None;
+    }
+
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in rest.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+
+    if exe_name == "msiexec.exe" || exe_name == "msiexec" {
+        for arg in &mut args {
+            if let Some(guid) = arg.strip_prefix("/I").or_else(|| arg.strip_prefix("/i")) {
+                *arg = format!("/X{guid}");
+            }
+        }
+    }
+
+    Some((exe, args))
+}
+
+pub fn run_app_uninstaller_sync(
+    uninstall_string: &str,
+    quiet_uninstall_string: &str,
+    silent: bool,
+) -> Result<String, AppError> {
+    let chosen = if silent && !quiet_uninstall_string.trim().is_empty() {
+        quiet_uninstall_string
+    } else {
+        uninstall_string
+    };
+    let (exe, args) = parse_uninstall_command(chosen).ok_or_else(|| {
+        AppError::Config("Uninstall command is missing, malformed, or blocked".to_string())
+    })?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let is_msi = exe.to_ascii_lowercase().ends_with("msiexec.exe")
+            || exe.eq_ignore_ascii_case("msiexec");
+        if !is_msi && !Path::new(&exe).exists() {
+            return Err(AppError::NotFound(format!(
+                "Uninstaller executable not found: {exe}"
+            )));
+        }
+        let status = std::process::Command::new(&exe)
+            .args(&args)
+            .status()
+            .map_err(|e| AppError::Io(format!("Failed to launch uninstaller: {e}")))?;
+        if status.success() {
+            Ok(format!("Uninstaller finished cleanly: {exe}"))
+        } else {
+            Err(AppError::Io(format!(
+                "Uninstaller exited with code {}",
+                status.code().unwrap_or(-1)
+            )))
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (exe, args);
+        Err(AppError::UnsupportedPlatform(
+            "App uninstall is only supported on Windows".to_string(),
+        ))
+    }
+}
+
+pub fn upgrade_all_software_sync(package_ids: &[String]) -> Vec<BatchUpgradeItem> {
+    package_ids
+        .iter()
+        .map(|id| match upgrade_software_sync(id) {
+            Ok(msg) => BatchUpgradeItem {
+                id: id.clone(),
+                success: true,
+                message: msg,
+            },
+            Err(err) => BatchUpgradeItem {
+                id: id.clone(),
+                success: false,
+                message: err.to_string(),
+            },
+        })
+        .collect()
+}
+
 #[cfg(target_os = "windows")]
 pub fn list_services_sync() -> Result<Vec<SystemServiceEntry>, AppError> {
     use winreg::enums::*;
@@ -842,7 +992,8 @@ pub fn list_context_menu_items_sync() -> Result<Vec<ContextMenuEntry>, AppError>
 mod tests {
     use super::{
         estimate_startup_impact, is_protected_process, is_protected_service, is_valid_service_name,
-        is_valid_winget_id, parse_winget_upgrades, scan_app_leftovers_sync,
+        is_valid_winget_id, parse_uninstall_command, parse_winget_upgrades,
+        scan_app_leftovers_sync,
     };
     use crate::models::optimizer::StartupImpact;
 
@@ -902,5 +1053,28 @@ Git                Git.Git                    2.45.1     2.47.0     winget
         assert_eq!(apps[0].id, "7zip.7zip");
         assert_eq!(apps[0].available_version, "24.09");
         assert_eq!(apps[1].name, "Git");
+    }
+
+    #[test]
+    fn parses_quoted_unquoted_and_msiexec_uninstall_commands() {
+        let (exe1, args1) =
+            parse_uninstall_command(r#""C:\Program Files\Demo App\uninstall.exe" /S --all"#)
+                .unwrap();
+        assert_eq!(exe1, r"C:\Program Files\Demo App\uninstall.exe");
+        assert_eq!(args1, vec!["/S", "--all"]);
+
+        let (exe2, args2) =
+            parse_uninstall_command(r"MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}")
+                .unwrap();
+        assert_eq!(exe2.to_ascii_lowercase(), "msiexec.exe");
+        assert_eq!(args2, vec!["/X{12345678-1234-1234-1234-1234567890AB}"]);
+
+        let (exe3, args3) =
+            parse_uninstall_command(r"C:\Tools\App\uninst.exe /quiet").unwrap();
+        assert_eq!(exe3, r"C:\Tools\App\uninst.exe");
+        assert_eq!(args3, vec!["/quiet"]);
+
+        assert!(parse_uninstall_command("").is_none());
+        assert!(parse_uninstall_command(r"cmd.exe /c del C:\*").is_none());
     }
 }

@@ -57,6 +57,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::optimizer::clean_app_leftovers,
             commands::optimizer::check_software_updates,
             commands::optimizer::upgrade_software,
+            commands::optimizer::run_app_uninstaller,
+            commands::optimizer::upgrade_all_software,
             commands::optimizer::list_services,
             commands::optimizer::set_service_start_mode,
             commands::optimizer::list_scheduled_tasks,
