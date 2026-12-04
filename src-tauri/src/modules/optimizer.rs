@@ -7,9 +7,10 @@ use walkdir::WalkDir;
 use crate::error::AppError;
 use crate::models::cleaner::{CleanMode, CleanRequest, ScannedFileItem};
 use crate::models::optimizer::{
-    AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry, InstalledApp, OutdatedApp,
-    ProcessEntry, ProcessOverview, RamOptimizeResult, ScheduledTaskEntry, StartupEntry,
-    StartupImpact, StartupOverview, StartupSource, SystemServiceEntry,
+    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry,
+    InstalledApp, OutdatedApp, ProcessEntry, ProcessOverview, RamOptimizeResult,
+    ScheduledTaskEntry, StartupEntry, StartupImpact, StartupOverview, StartupSource,
+    SystemServiceEntry,
 };
 use crate::modules::quarantine::QuarantineStore;
 use crate::modules::safety::SafetyGuard;
@@ -476,6 +477,7 @@ pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
             let install_date: String = app_key.get_value("InstallDate").unwrap_or_default();
             let install_location: String =
                 app_key.get_value("InstallLocation").unwrap_or_default();
+            let display_icon: String = app_key.get_value("DisplayIcon").unwrap_or_default();
             let size_kb: u32 = app_key.get_value("EstimatedSize").unwrap_or(0);
 
             apps.push(InstalledApp {
@@ -488,6 +490,7 @@ pub fn list_installed_apps_sync() -> Result<Vec<InstalledApp>, AppError> {
                 uninstall_string,
                 quiet_uninstall_string,
                 install_location,
+                display_icon,
                 install_source: source_label.to_string(),
                 registry_path: format!(r"{hive_name}\{path}\{sub_name}"),
             });
@@ -826,6 +829,25 @@ pub fn upgrade_all_software_sync(package_ids: &[String]) -> Vec<BatchUpgradeItem
                 success: false,
                 message: err.to_string(),
             },
+        })
+        .collect()
+}
+
+pub fn resolve_app_icons_sync(requests: &[AppIconRequest]) -> Vec<AppIconEntry> {
+    use rayon::prelude::*;
+
+    requests
+        .par_iter()
+        .filter_map(|req| {
+            crate::modules::icons::extract_icon_data_url(
+                &req.display_icon,
+                &req.install_location,
+                &req.uninstall_string,
+            )
+            .map(|data_url| AppIconEntry {
+                id: req.id.clone(),
+                data_url,
+            })
         })
         .collect()
 }

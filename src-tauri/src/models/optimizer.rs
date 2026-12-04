@@ -76,6 +76,7 @@ pub struct InstalledApp {
     pub uninstall_string: String,
     pub quiet_uninstall_string: String,
     pub install_location: String,
+    pub display_icon: String,
     pub install_source: String,
     pub registry_path: String,
 }
@@ -128,4 +129,18 @@ pub struct BatchUpgradeItem {
     pub id: String,
     pub success: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct AppIconRequest {
+    pub id: String,
+    pub display_icon: String,
+    pub install_location: String,
+    pub uninstall_string: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct AppIconEntry {
+    pub id: String,
+    pub data_url: String,
 }

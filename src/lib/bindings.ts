@@ -8,6 +8,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
 	getE2eContext: (options?: InvokeOptions) => __TAURI_INVOKE<E2eContext>("get_e2e_context", undefined, options),
+	getSystemAccentInfo: (options?: InvokeOptions) => __TAURI_INVOKE<SystemAccentInfo_Serialize>("get_system_accent_info", undefined, options),
 	listCleanerDefinitions: (options?: InvokeOptions) => __TAURI_INVOKE<CleanerDefinition_Serialize[]>("list_cleaner_definitions", undefined, options),
 	startScan: (categoryIds: string[] | null, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<ScanResult>("start_scan", { categoryIds, exclusions }, options),
 	pauseScan: (scanId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("pause_scan", { scanId }, options),
@@ -53,6 +54,7 @@ export const commands = {
 	upgradeSoftware: (packageId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("upgrade_software", { packageId }, options),
 	runAppUninstaller: (uninstallString: string, quietUninstallString: string, silent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("run_app_uninstaller", { uninstallString, quietUninstallString, silent }, options),
 	upgradeAllSoftware: (packageIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<BatchUpgradeItem[]>("upgrade_all_software", { packageIds }, options),
+	resolveAppIcons: (requests: AppIconRequest[], options?: InvokeOptions) => __TAURI_INVOKE<AppIconEntry[]>("resolve_app_icons", { requests }, options),
 	listServices: (options?: InvokeOptions) => __TAURI_INVOKE<SystemServiceEntry[]>("list_services", undefined, options),
 	setServiceStartMode: (name: string, startMode: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_service_start_mode", { name, startMode }, options),
 	listScheduledTasks: (options?: InvokeOptions) => __TAURI_INVOKE<ScheduledTaskEntry[]>("list_scheduled_tasks", undefined, options),
@@ -89,6 +91,18 @@ export const events = {
 
 /* Types */
 export type AppError = { kind: "Io"; message: string } | { kind: "Config"; message: string } | { kind: "ProtectedPath"; message: string } | { kind: "Database"; message: string } | { kind: "Cancelled" } | { kind: "NotFound"; message: string } | { kind: "UnsupportedPlatform"; message: string } | { kind: "Internal"; message: string };
+
+export type AppIconEntry = {
+	id: string,
+	data_url: string,
+};
+
+export type AppIconRequest = {
+	id: string,
+	display_icon: string,
+	install_location: string,
+	uninstall_string: string,
+};
 
 export type AppInfo = {
 	name: string,
@@ -492,6 +506,7 @@ export type InstalledApp = {
 	uninstall_string: string,
 	quiet_uninstall_string: string,
 	install_location: string,
+	display_icon: string,
 	install_source: string,
 	registry_path: string,
 };
@@ -831,6 +846,22 @@ export type StartupOverview = {
 };
 
 export type StartupSource = "registry_run" | "startup_folder" | "scheduled_task" | "service";
+
+export type SystemAccentInfo = SystemAccentInfo_Serialize | SystemAccentInfo_Deserialize;
+
+export type SystemAccentInfo_Deserialize = {
+	hex: string,
+	source: string,
+	wallpaper_path?: string | null,
+	windows_accent_hex?: string | null,
+};
+
+export type SystemAccentInfo_Serialize = {
+	hex: string,
+	source: string,
+	wallpaper_path: string | null,
+	windows_accent_hex: string | null,
+};
 
 export type SystemServiceEntry = {
 	name: string,

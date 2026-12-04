@@ -14,6 +14,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             commands::app::get_app_info,
             commands::app::get_e2e_context,
+            commands::app::get_system_accent_info,
             commands::cleaner::list_cleaner_definitions,
             commands::cleaner::start_scan,
             commands::cleaner::pause_scan,
@@ -59,6 +60,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::optimizer::upgrade_software,
             commands::optimizer::run_app_uninstaller,
             commands::optimizer::upgrade_all_software,
+            commands::optimizer::resolve_app_icons,
             commands::optimizer::list_services,
             commands::optimizer::set_service_start_mode,
             commands::optimizer::list_scheduled_tasks,

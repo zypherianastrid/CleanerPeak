@@ -1,14 +1,16 @@
 use crate::error::AppError;
 use crate::models::optimizer::{
-    AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry, InstalledApp, OutdatedApp,
-    ProcessOverview, RamOptimizeResult, ScheduledTaskEntry, StartupOverview, SystemServiceEntry,
+    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry,
+    InstalledApp, OutdatedApp, ProcessOverview, RamOptimizeResult, ScheduledTaskEntry,
+    StartupOverview, SystemServiceEntry,
 };
 use crate::modules::optimizer::{
     check_software_updates_sync, clean_leftover_paths_sync, list_context_menu_items_sync,
     list_installed_apps_sync, list_processes_sync, list_scheduled_tasks_sync, list_services_sync,
-    list_startup_entries_sync, optimize_ram_sync, run_app_uninstaller_sync,
-    scan_app_leftovers_sync, set_service_start_mode_sync, terminate_process_sync,
-    toggle_startup_entry_sync, upgrade_all_software_sync, upgrade_software_sync,
+    list_startup_entries_sync, optimize_ram_sync, resolve_app_icons_sync,
+    run_app_uninstaller_sync, scan_app_leftovers_sync, set_service_start_mode_sync,
+    terminate_process_sync, toggle_startup_entry_sync, upgrade_all_software_sync,
+    upgrade_software_sync,
 };
 
 #[tauri::command]
@@ -120,6 +122,14 @@ pub async fn upgrade_all_software(package_ids: Vec<String>) -> Result<Vec<BatchU
     tokio::task::spawn_blocking(move || upgrade_all_software_sync(&package_ids))
         .await
         .map_err(|e| AppError::Internal(format!("Batch upgrade panicked: {e}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_app_icons(requests: Vec<AppIconRequest>) -> Result<Vec<AppIconEntry>, AppError> {
+    tokio::task::spawn_blocking(move || resolve_app_icons_sync(&requests))
+        .await
+        .map_err(|e| AppError::Internal(format!("App icon resolution panicked: {e}")))
 }
 
 #[tauri::command]

@@ -16,3 +16,11 @@ pub struct E2eContext {
     pub fixtures_dir: String,
     pub data_dir: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemAccentInfo {
+    pub hex: String,
+    pub source: String,
+    pub wallpaper_path: Option<String>,
+    pub windows_accent_hex: Option<String>,
+}

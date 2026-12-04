@@ -1,4 +1,5 @@
-use crate::models::app::{AppInfo, E2eContext};
+use crate::error::AppError;
+use crate::models::app::{AppInfo, E2eContext, SystemAccentInfo};
 
 pub fn build_app_info() -> AppInfo {
     AppInfo {
@@ -31,6 +32,14 @@ pub fn get_e2e_context() -> E2eContext {
             .to_string_lossy()
             .to_string(),
     }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_system_accent_info() -> Result<SystemAccentInfo, AppError> {
+    tokio::task::spawn_blocking(crate::modules::theme::get_system_accent_info_sync)
+        .await
+        .map_err(|e| AppError::Internal(format!("System accent read panicked: {e}")))
 }
 
 #[cfg(test)]
