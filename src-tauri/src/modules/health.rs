@@ -8,7 +8,7 @@ use crate::models::health::{
     HealthCheckSummary, HealthRecommendation, RecommendationKind, RecycleBinStats,
 };
 use crate::modules::cleaner_defs::load_all_definitions;
-use crate::modules::scanner::{run_parallel_scan, TaskControl};
+use crate::modules::scanner::scan_stats_only_fast;
 
 #[cfg(target_os = "windows")]
 pub fn query_recycle_bin() -> RecycleBinStats {
@@ -150,27 +150,25 @@ pub fn run_health_check_sync(exclusions: &[String]) -> Result<HealthCheckSummary
         .filter(|d| d.scope == CleanerScope::SystemJunk && d.enabled_by_default)
         .collect();
 
-    let scan = run_parallel_scan(
-        format!("health-{}", uuid::Uuid::new_v4()),
-        &junk_defs,
-        exclusions,
-        &TaskControl::new(),
-        |_| {},
-    )?;
-
-    let recycle = query_recycle_bin();
-    let junk_bytes = scan.total_bytes.saturating_add(recycle.total_bytes);
-    let junk_files = scan.total_files.saturating_add(recycle.item_count);
-
-    // [OPTIMASI-#4] Wire real parallel browser trace & enabled startup app counters
-    let (privacy_traces, startup_apps) = rayon::join(
-        || crate::modules::privacy::count_browser_traces_fast(&[]),
+    // Run junk scan, recycle bin query, browser trace count, and startup scan concurrently.
+    let ((scan_files, scan_bytes), (recycle, (privacy_traces, startup_apps))) = rayon::join(
+        || scan_stats_only_fast(&junk_defs, exclusions),
         || {
-            crate::modules::optimizer::list_startup_entries_sync()
-                .map(|s| s.items.iter().filter(|i| i.enabled).count() as u32)
-                .unwrap_or(0)
+            rayon::join(query_recycle_bin, || {
+                rayon::join(
+                    || crate::modules::privacy::count_browser_traces_fast(&[]),
+                    || {
+                        crate::modules::optimizer::list_startup_entries_sync()
+                            .map(|s| s.items.iter().filter(|i| i.enabled).count() as u32)
+                            .unwrap_or(0)
+                    },
+                )
+            })
         },
     );
+
+    let junk_bytes = scan_bytes.saturating_add(recycle.total_bytes);
+    let junk_files = scan_files.saturating_add(recycle.item_count);
 
     let (score, potential_score, status) =
         compute_health_score(junk_bytes, privacy_traces, startup_apps, ram_usage_percent);

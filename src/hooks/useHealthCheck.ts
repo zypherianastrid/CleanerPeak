@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOperationProgress } from "@/hooks/useOperationProgress";
 import { commands, type HealthCheckSummary } from "@/lib/bindings";
 import { useAppStore } from "@/stores/appStore";
 
@@ -53,9 +54,13 @@ function buildWebPreviewSummary(): HealthCheckSummary {
 export function useHealthCheck() {
   const queryClient = useQueryClient();
   const protectedPaths = useAppStore((s) => s.protectedPaths);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const { progress } = useOperationProgress(["health_scan"]);
 
   const query = useQuery({
     queryKey: ["healthCheck"],
+    enabled: false,
     queryFn: async (): Promise<HealthCheckSummary> => {
       if (!isTauriRuntime()) {
         return buildWebPreviewSummary();
@@ -64,26 +69,30 @@ export function useHealthCheck() {
     },
   });
 
-  const rescanMutation = useMutation({
-    mutationFn: async (): Promise<HealthCheckSummary> => {
-      if (!isTauriRuntime()) {
-        await new Promise((r) => setTimeout(r, 380));
-        return {
-          ...buildWebPreviewSummary(),
-          scanned_at_unix: Math.floor(Date.now() / 1000),
-        };
-      }
-      return commands.runHealthCheck(protectedPaths);
-    },
-    onSuccess: (summary) => {
-      queryClient.setQueryData(["healthCheck"], summary);
-    },
-  });
+  const rescan = async (): Promise<HealthCheckSummary | null> => {
+    return runExclusiveOperation(
+      { id: "health_scan", label: "Health Check Scan", route: "/" },
+      async () => {
+        const next = !isTauriRuntime()
+          ? await (async () => {
+              await new Promise((r) => setTimeout(r, 380));
+              return {
+                ...buildWebPreviewSummary(),
+                scanned_at_unix: Math.floor(Date.now() / 1000),
+              };
+            })()
+          : await commands.runHealthCheck(protectedPaths);
+        queryClient.setQueryData(["healthCheck"], next);
+        return next;
+      },
+    );
+  };
 
   return {
     summary: query.data,
-    isLoading: query.isLoading,
-    isScanning: rescanMutation.isPending,
-    rescan: () => rescanMutation.mutateAsync(),
+    isLoading: false,
+    isScanning: activeOperation?.id === "health_scan",
+    progress,
+    rescan,
   };
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CleanerPeak",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.cleanerpeak.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -20,7 +20,10 @@
         "minHeight": 640,
         "center": true,
         "decorations": false,
-        "resizable": true
+        "resizable": true,
+        "maximized": true,
+        "visible": false,
+        "backgroundColor": "#0d0f13"
       }
     ],
     "security": {

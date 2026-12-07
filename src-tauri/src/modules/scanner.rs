@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -263,6 +264,156 @@ where
     })
 }
 
+fn walk_target_stats_parallel(
+    dir: &Path,
+    depth_remaining: usize,
+    rule: &crate::models::cleaner::CleanerTargetRule,
+    glob_set: Option<&globset::GlobSet>,
+    guard: &SafetyGuard,
+    now_unix: u64,
+    need_mtime: bool,
+) -> (u64, u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut subdirs = Vec::new();
+
+    for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            if depth_remaining > 1 && !guard.is_protected_walk_entry(&path, false) {
+                subdirs.push(path);
+            }
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        if guard.is_protected_walk_entry(&path, false) {
+            continue;
+        }
+
+        // Check extension & glob filters BEFORE reading metadata/mtime.
+        if !rule.extensions.is_empty() {
+            let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !rule
+                .extensions
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+            {
+                continue;
+            }
+        }
+        if let Some(set) = glob_set {
+            let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+            if !set.is_match(file_name) && !set.is_match(&path) {
+                continue;
+            }
+        }
+
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if need_mtime {
+            let min_days = rule.min_age_days.unwrap_or(0);
+            let modified_unix = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if now_unix.saturating_sub(modified_unix) < u64::from(min_days) * 86_400 {
+                continue;
+            }
+        }
+
+        files = files.saturating_add(1);
+        bytes = bytes.saturating_add(meta.len());
+    }
+
+    if !subdirs.is_empty() {
+        let (sub_files, sub_bytes) = subdirs
+            .into_par_iter()
+            .map(|sub| {
+                walk_target_stats_parallel(
+                    &sub,
+                    depth_remaining.saturating_sub(1),
+                    rule,
+                    glob_set,
+                    guard,
+                    now_unix,
+                    need_mtime,
+                )
+            })
+            .reduce(|| (0, 0), |a, b| (a.0.saturating_add(b.0), a.1.saturating_add(b.1)));
+        files = files.saturating_add(sub_files);
+        bytes = bytes.saturating_add(sub_bytes);
+    }
+
+    (files, bytes)
+}
+
+/// Fast zero-allocation stats scan for Health Check (totals only, no per-file Vec).
+pub fn scan_stats_only_fast(
+    definitions: &[CleanerDefinition],
+    exclusions: &[String],
+) -> (u64, u64) {
+    let now_unix = current_unix_secs();
+    let guard = SafetyGuard::new(exclusions);
+
+    let targets: Vec<_> = definitions
+        .iter()
+        .flat_map(|def| def.targets.iter())
+        .collect();
+
+    targets
+        .into_par_iter()
+        .map(|rule| {
+            let Some(raw_root) = expand_target_path(&rule.path) else {
+                return (0, 0);
+            };
+            if !raw_root.exists() {
+                return (0, 0);
+            }
+            let root_path = std::fs::canonicalize(&raw_root)
+                .map(|p| crate::modules::safety::normalize_lexical(&p))
+                .unwrap_or(raw_root);
+            if guard.is_protected(&root_path) {
+                return (0, 0);
+            }
+            let Ok(glob_set) = build_glob_set(rule) else {
+                return (0, 0);
+            };
+            let max_depth = if rule.recursive {
+                rule.max_depth.map(|d| d as usize).unwrap_or(usize::MAX)
+            } else {
+                1
+            };
+            let need_mtime = rule.min_age_days.is_some_and(|d| d > 0);
+            walk_target_stats_parallel(
+                &root_path,
+                max_depth,
+                rule,
+                glob_set.as_ref(),
+                &guard,
+                now_unix,
+                need_mtime,
+            )
+        })
+        .reduce(|| (0, 0), |a, b| (a.0.saturating_add(b.0), a.1.saturating_add(b.1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{run_parallel_scan, TaskControl};
@@ -362,6 +513,44 @@ mod tests {
         let res = run_parallel_scan("scan-2".to_string(), &defs, &[], &control, |_| {}).unwrap();
         assert!(res.cancelled);
         assert_eq!(res.total_files, 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fast_stats_scan_matches_full_scan_and_respects_exclusions() {
+        let root = make_temp_dir("fast_stats");
+        let sub = root.join("nested");
+        let protected = root.join("excluded");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&protected).unwrap();
+
+        std::fs::write(root.join("a.tmp"), vec![b'x'; 128]).unwrap();
+        std::fs::write(sub.join("b.tmp"), vec![b'y'; 256]).unwrap();
+        std::fs::write(sub.join("ignore.log"), vec![b'z'; 512]).unwrap();
+        std::fs::write(protected.join("secret.tmp"), vec![b'k'; 1024]).unwrap();
+
+        let defs = vec![CleanerDefinition {
+            id: "test_fast".to_string(),
+            name: "Test Fast".to_string(),
+            description: "desc".to_string(),
+            scope: CleanerScope::SystemJunk,
+            risk: RiskLevel::Safe,
+            platforms: vec![],
+            enabled_by_default: true,
+            targets: vec![CleanerTargetRule {
+                path: root.to_string_lossy().to_string(),
+                extensions: vec!["tmp".to_string()],
+                globs: vec![],
+                min_age_days: None,
+                max_depth: None,
+                recursive: true,
+            }],
+        }];
+
+        let (files, bytes) = super::scan_stats_only_fast(&defs, &[protected.to_string_lossy().to_string()]);
+        assert_eq!(files, 2);
+        assert_eq!(bytes, 384);
 
         let _ = std::fs::remove_dir_all(&root);
     }

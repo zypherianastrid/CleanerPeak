@@ -2,11 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
-  events,
   type CategoryScanSummary,
   type CleanReport_Serialize,
   type QuarantineBatch,
-  type ScanProgressEvent,
   type ScanResult,
   type ScannedFileItem,
 } from "@/lib/bindings";
@@ -160,31 +158,23 @@ export function useJunkCleaner() {
     "logs_dumps",
   ]);
   const [activeCategoryId, setActiveCategoryId] = useState<string>("win_temp");
-  const [isScanning, setIsScanning] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [isCleaning, setIsCleaning] = useState(false);
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<ScanProgressEvent | null>(null);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const progress = useAppStore((s) => s.scanProgress);
+  const cleanProgress = useAppStore((s) => s.cleanProgress);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    void events.scanProgressEvent
-      .listen((ev) => {
-        setProgress(ev.payload);
-        setActiveScanId(ev.payload.scan_id);
-        setIsPaused(ev.payload.phase === "paused");
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, []);
+    if (progress) {
+      setActiveScanId(progress.scan_id);
+      setIsPaused(progress.phase === "paused");
+    }
+  }, [progress]);
 
   const scanQuery = useQuery({
     queryKey: ["junkScan"],
+    enabled: false,
     queryFn: async (): Promise<ScanResult> => {
       if (!isTauriRuntime()) {
         return buildPreviewScan(PREVIEW_CATEGORIES);
@@ -255,29 +245,41 @@ export function useJunkCleaner() {
   }, []);
 
   const rescan = useCallback(async () => {
-    setIsScanning(true);
-    setIsPaused(false);
-    try {
-      if (!isTauriRuntime()) {
-        setProgress({
-          scan_id: "preview-scan",
-          phase: "running",
-          current_category: "Windows temp files",
-          current_path: "AppData\\Local\\Temp\\tmp8a2f.tmp",
-          files_found: 18420,
-          bytes_found: 2_040_109_465,
-          progress_percent: 55,
+    await runExclusiveOperation(
+      { id: "junk_scan", label: "Junk Cleaner Scan", route: "/junk" },
+      async () => {
+        setIsPaused(false);
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 320));
+          queryClient.setQueryData(["junkScan"], buildPreviewScan(PREVIEW_CATEGORIES));
+          return;
+        }
+        const [scan, recycle] = await Promise.all([
+          commands.startScan(null, protectedPaths),
+          commands.getRecycleBinStats(),
+        ]);
+        const junkOnly = scan.categories.filter((c) => c.scope === "system_junk");
+        const recycleCat: CategoryScanSummary = {
+          category_id: "recycle_bin",
+          name: "Recycle Bin",
+          description: "Deleted items currently in Windows Recycle Bin",
+          scope: "system_junk",
+          risk: "moderate",
+          file_count: recycle.item_count,
+          total_bytes: recycle.total_bytes,
+          sample_paths: (recycle.item_count ?? 0) > 0 ? ["$Recycle.Bin\\*"] : [],
+          files: [],
+        };
+        const nextCats = [...junkOnly, recycleCat];
+        queryClient.setQueryData<ScanResult>(["junkScan"], {
+          ...scan,
+          categories: nextCats,
+          total_files: nextCats.reduce((sum, c) => sum + (c.file_count ?? 0), 0),
+          total_bytes: nextCats.reduce((sum, c) => sum + (c.total_bytes ?? 0), 0),
         });
-        await new Promise((r) => setTimeout(r, 320));
-        queryClient.setQueryData(["junkScan"], buildPreviewScan(PREVIEW_CATEGORIES));
-        setProgress(null);
-        return;
-      }
-      await queryClient.invalidateQueries({ queryKey: ["junkScan"] });
-    } finally {
-      setIsScanning(false);
-    }
-  }, [queryClient]);
+      },
+    );
+  }, [protectedPaths, queryClient, runExclusiveOperation]);
 
   const pauseOrResume = useCallback(async () => {
     if (!activeScanId || !isTauriRuntime()) {
@@ -297,87 +299,101 @@ export function useJunkCleaner() {
     if (activeScanId && isTauriRuntime()) {
       await commands.cancelScan(activeScanId);
     }
-    setIsScanning(false);
     setIsPaused(false);
-    setProgress(null);
   }, [activeScanId]);
 
   const executeClean = useCallback(async (): Promise<CleanReport_Serialize> => {
-    setIsCleaning(true);
-    try {
-      const selectedCats = categories.filter((c) => selectedIds.includes(c.category_id));
-      const filesToClean: ScannedFileItem[] = selectedCats.flatMap((c) => c.files);
-      const includesRecycle = selectedIds.includes("recycle_bin");
+    const res = await runExclusiveOperation(
+      { id: "junk_clean", label: "Junk Cleaner", route: "/junk" },
+      async () => {
+        const selectedCats = categories.filter((c) => selectedIds.includes(c.category_id));
+        const filesToClean: ScannedFileItem[] = selectedCats.flatMap((c) => c.files);
+        const includesRecycle = selectedIds.includes("recycle_bin");
 
-      if (!isTauriRuntime()) {
-        await new Promise((r) => setTimeout(r, 300));
-        const batchId = !dryRun && quarantineEnabled ? `batch-${Date.now()}` : null;
-        if (!dryRun) {
-          if (batchId) {
-            const newBatch: QuarantineBatch = {
-              batch_id: batchId,
-              created_unix: Math.floor(Date.now() / 1000),
-              expires_unix: Math.floor(Date.now() / 1000) + 7 * 86400,
-              item_count: selectedFileCount,
-              total_bytes: selectedBytes,
-              restored: false,
-            };
-            queryClient.setQueryData<QuarantineBatch[]>(["quarantineBatches"], (prev = []) => [
-              newBatch,
-              ...prev,
-            ]);
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 300));
+          const batchId = !dryRun && quarantineEnabled ? `batch-${Date.now()}` : null;
+          if (!dryRun) {
+            if (batchId) {
+              const newBatch: QuarantineBatch = {
+                batch_id: batchId,
+                created_unix: Math.floor(Date.now() / 1000),
+                expires_unix: Math.floor(Date.now() / 1000) + 7 * 86400,
+                item_count: selectedFileCount,
+                total_bytes: selectedBytes,
+                restored: false,
+              };
+              queryClient.setQueryData<QuarantineBatch[]>(["quarantineBatches"], (prev = []) => [
+                newBatch,
+                ...prev,
+              ]);
+            }
+            const updatedCategories = categories.map((cat) =>
+              selectedIds.includes(cat.category_id)
+                ? { ...cat, file_count: 0, total_bytes: 0, sample_paths: [], files: [] }
+                : cat,
+            );
+            queryClient.setQueryData(["junkScan"], buildPreviewScan(updatedCategories));
           }
+          return {
+            batch_id: batchId,
+            dry_run: dryRun,
+            mode: quarantineEnabled ? ("quarantine" as const) : ("recycle_bin" as const),
+            processed_count: selectedFileCount,
+            skipped_count: 0,
+            failed_count: 0,
+            reclaimed_bytes: selectedBytes,
+            outcomes: [],
+          };
+        }
+
+        const report = await commands.executeClean(
+          {
+            files: filesToClean,
+            mode: quarantineEnabled ? "quarantine" : "recycle_bin",
+            dry_run: dryRun,
+            retention_days: 7,
+          },
+          protectedPaths,
+        );
+
+        if (!dryRun && includesRecycle) {
+          await commands.emptyRecycleBin();
+        }
+
+        if (!dryRun) {
           const updatedCategories = categories.map((cat) =>
             selectedIds.includes(cat.category_id)
               ? { ...cat, file_count: 0, total_bytes: 0, sample_paths: [], files: [] }
               : cat,
           );
           queryClient.setQueryData(["junkScan"], buildPreviewScan(updatedCategories));
+          void queryClient.invalidateQueries({ queryKey: ["quarantineBatches"] });
+          void queryClient.invalidateQueries({ queryKey: ["healthCheck"] });
         }
-        return {
-          batch_id: batchId,
-          dry_run: dryRun,
-          mode: quarantineEnabled ? "quarantine" : "recycle_bin",
-          processed_count: selectedFileCount,
-          skipped_count: 0,
-          failed_count: 0,
-          reclaimed_bytes: selectedBytes,
-          outcomes: [],
-        };
+
+        return report;
+      },
+    );
+    return (
+      res ?? {
+        batch_id: null,
+        dry_run: dryRun,
+        mode: quarantineEnabled ? "quarantine" : "recycle_bin",
+        processed_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+        reclaimed_bytes: 0,
+        outcomes: [],
       }
-
-      const report = await commands.executeClean(
-        {
-          files: filesToClean,
-          mode: quarantineEnabled ? "quarantine" : "recycle_bin",
-          dry_run: dryRun,
-          retention_days: 7,
-        },
-        protectedPaths,
-      );
-
-      if (!dryRun && includesRecycle) {
-        await commands.emptyRecycleBin();
-      }
-
-      if (!dryRun) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["junkScan"] }),
-          queryClient.invalidateQueries({ queryKey: ["quarantineBatches"] }),
-          queryClient.invalidateQueries({ queryKey: ["healthCheck"] }),
-        ]);
-      }
-
-      return report;
-    } finally {
-      setIsCleaning(false);
-    }
+    );
   }, [
     categories,
     dryRun,
     protectedPaths,
     quarantineEnabled,
     queryClient,
+    runExclusiveOperation,
     selectedBytes,
     selectedFileCount,
     selectedIds,
@@ -413,11 +429,12 @@ export function useJunkCleaner() {
     dryRun,
     setDryRun,
     quarantineEnabled,
-    isLoading: scanQuery.isLoading,
-    isScanning,
+    isLoading: false,
+    isScanning: activeOperation?.id === "junk_scan",
     isPaused,
-    isCleaning,
+    isCleaning: activeOperation?.id === "junk_clean",
     progress,
+    cleanProgress,
     batches: batchesQuery.data ?? [],
     rescan,
     pauseOrResume,

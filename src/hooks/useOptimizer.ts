@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOperationProgress } from "@/hooks/useOperationProgress";
 import {
   commands,
   type AppLeftoverSummary,
@@ -456,6 +457,7 @@ export function useUninstallerAndUpdater() {
 
   const updatesQuery = useQuery({
     queryKey: ["softwareUpdates"],
+    enabled: false,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<OutdatedApp[]> =>
@@ -509,6 +511,10 @@ export function useUninstallerAndUpdater() {
   const clearSelection = useCallback(() => {
     setSelectedIds([]);
   }, []);
+
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const { progress: bulkProgress } = useOperationProgress(["bulk_uninstall"]);
 
   const togglePinApp = useCallback((id: string) => {
     setPinnedIds((prev) => {
@@ -587,47 +593,60 @@ export function useUninstallerAndUpdater() {
 
   const uninstallSelected = useCallback(
     async (silent = true) => {
-      setIsWorking(true);
-      try {
-        const targets = apps.filter((a) => selectedIds.includes(a.id) && !pinnedIds.includes(a.id));
-        let cleanedLeftovers = 0;
+      const res = await runExclusiveOperation(
+        { id: "bulk_uninstall", label: "Bulk Uninstaller", route: "/apps" },
+        async () => {
+          const targets = apps.filter(
+            (a) => selectedIds.includes(a.id) && !pinnedIds.includes(a.id),
+          );
 
-        if (isTauriRuntime()) {
-          for (const app of targets) {
-            try {
-              await commands.runAppUninstaller(
-                app.uninstall_string,
-                app.quiet_uninstall_string,
-                silent,
-              );
-            } catch {
-              // continue leftover cleanup if uninstaller was cancelled/already gone
-            }
-            const leftovers = await commands.scanAppLeftovers(
-              app.name,
-              app.install_location,
+          if (isTauriRuntime()) {
+            const report = await commands.bulkUninstallApps(
+              targets.map((app) => ({
+                id: app.id,
+                name: app.name,
+                uninstall_string: app.uninstall_string,
+                quiet_uninstall_string: app.quiet_uninstall_string,
+                install_location: app.install_location,
+              })),
+              silent,
+              true,
               protectedPaths,
             );
-            if (leftovers.paths.length > 0) {
-              cleanedLeftovers += await commands.cleanAppLeftovers(leftovers.paths, protectedPaths);
-            }
+            await queryClient.invalidateQueries({ queryKey: ["installedApps"] });
+            setSelectedIds([]);
+            return {
+              removedApps: report.succeeded,
+              failedApps: report.failed,
+              cleanedLeftovers: report.leftovers_cleaned,
+              results: report.results,
+            };
           }
-          await queryClient.invalidateQueries({ queryKey: ["installedApps"] });
-        } else {
+
           await new Promise((r) => setTimeout(r, 250));
-          cleanedLeftovers = targets.length * 12;
+          const cleanedLeftovers = targets.length * 12;
           queryClient.setQueryData<InstalledApp[]>(["installedApps"], (prev = PREVIEW_APPS) =>
             prev.filter((a) => !selectedIds.includes(a.id)),
           );
+          setSelectedIds([]);
+          return {
+            removedApps: targets.length,
+            failedApps: 0,
+            cleanedLeftovers,
+            results: [],
+          };
+        },
+      );
+      return (
+        res ?? {
+          removedApps: 0,
+          failedApps: 0,
+          cleanedLeftovers: 0,
+          results: [],
         }
-
-        setSelectedIds([]);
-        return { removedApps: targets.length, cleanedLeftovers };
-      } finally {
-        setIsWorking(false);
-      }
+      );
     },
-    [apps, pinnedIds, protectedPaths, queryClient, selectedIds],
+    [apps, pinnedIds, protectedPaths, queryClient, runExclusiveOperation, selectedIds],
   );
 
   const upgradeApp = useCallback(
@@ -682,17 +701,27 @@ export function useUninstallerAndUpdater() {
   }, [queryClient]);
 
   const refreshUpdates = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: ["softwareUpdates"] });
-  }, [queryClient]);
+    await runExclusiveOperation(
+      { id: "updates_check", label: "Software Updates Scan", route: "/apps" },
+      async () => {
+        const data = isTauriRuntime() ? await commands.checkSoftwareUpdates() : PREVIEW_UPDATES;
+        queryClient.setQueryData(["softwareUpdates"], data);
+      },
+    );
+  }, [queryClient, runExclusiveOperation]);
 
   return {
     apps,
     iconMap,
-    updates: updatesQuery.data ?? PREVIEW_UPDATES,
+    updates: updatesQuery.data ?? [],
     selectedIds,
     pinnedIds,
     isLoading: appsQuery.isLoading,
-    isWorking,
+    isWorking:
+      isWorking ||
+      activeOperation?.id === "bulk_uninstall" ||
+      activeOperation?.id === "updates_check",
+    bulkProgress,
     toggleApp,
     selectAllFiltered,
     clearSelection,

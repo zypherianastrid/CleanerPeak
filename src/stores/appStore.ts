@@ -1,7 +1,20 @@
 import { create } from "zustand";
-import { commands } from "@/lib/bindings";
+import {
+  commands,
+  type CleanProgressEvent,
+  type DuplicateScanProgressEvent,
+  type OperationProgressEvent,
+  type ScanProgressEvent,
+} from "@/lib/bindings";
 import i18n, { type LanguageCode } from "@/lib/i18n";
 import { loadPersistedSettings, savePersistedSettings } from "@/lib/settingsStorage";
+
+export interface ActiveOperation {
+  id: string;
+  label: string;
+  route: string;
+  startedAt: number;
+}
 
 export type ThemeMode = "dark" | "light" | "system";
 export type AccentMode = "auto" | "mint" | "custom";
@@ -65,6 +78,21 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
 interface AppState extends PersistedSettings {
   hydrated: boolean;
   systemAccent: SystemAccentState;
+  activeOperation: ActiveOperation | null;
+  conflictWarning: ActiveOperation | null;
+  opProgress: OperationProgressEvent | null;
+  scanProgress: ScanProgressEvent | null;
+  cleanProgress: CleanProgressEvent | null;
+  dupProgress: DuplicateScanProgressEvent | null;
+  setOpProgress: (ev: OperationProgressEvent | null) => void;
+  setScanProgress: (ev: ScanProgressEvent | null) => void;
+  setCleanProgress: (ev: CleanProgressEvent | null) => void;
+  setDupProgress: (ev: DuplicateScanProgressEvent | null) => void;
+  dismissConflictWarning: () => void;
+  runExclusiveOperation: <T>(
+    op: Omit<ActiveOperation, "startedAt">,
+    fn: () => Promise<T>,
+  ) => Promise<T | null>;
   hydrateSettings: () => Promise<void>;
   setTheme: (theme: ThemeMode) => void;
   setAccentMode: (mode: AccentMode) => void;
@@ -121,6 +149,43 @@ export const useAppStore = create<AppState>((set, get) => {
       source: "default",
       wallpaperPath: null,
       windowsAccentHex: null,
+    },
+    activeOperation: null,
+    conflictWarning: null,
+    opProgress: null,
+    scanProgress: null,
+    cleanProgress: null,
+    dupProgress: null,
+
+    setOpProgress: (opProgress) => set({ opProgress }),
+    setScanProgress: (scanProgress) => set({ scanProgress }),
+    setCleanProgress: (cleanProgress) => set({ cleanProgress }),
+    setDupProgress: (dupProgress) => set({ dupProgress }),
+    dismissConflictWarning: () => set({ conflictWarning: null }),
+    runExclusiveOperation: async (op, fn) => {
+      const current = get().activeOperation;
+      if (current) {
+        set({ conflictWarning: current });
+        return null;
+      }
+      set({
+        activeOperation: { ...op, startedAt: Date.now() },
+        opProgress: null,
+        scanProgress: null,
+        cleanProgress: null,
+        dupProgress: null,
+      });
+      try {
+        return await fn();
+      } finally {
+        set({
+          activeOperation: null,
+          opProgress: null,
+          scanProgress: null,
+          cleanProgress: null,
+          dupProgress: null,
+        });
+      }
     },
 
     hydrateSettings: async () => {

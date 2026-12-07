@@ -11,7 +11,6 @@ import {
   FolderSearch,
   RefreshCw,
   Search,
-  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +25,7 @@ import {
   Grid,
   IconButton,
   Modal,
+  OperationProgressBanner,
   ProgressBar,
   Select,
   Stack,
@@ -34,6 +34,7 @@ import {
   toast,
 } from "@/components/ui";
 import { triggerTextDownload, useFolderSize } from "@/hooks/useFolderSize";
+import { formatOperationStats } from "@/hooks/useOperationProgress";
 import type { FolderSizeItem } from "@/lib/bindings";
 import { formatAppError, formatBytes, formatRelativeScanTime } from "@/lib/format";
 
@@ -49,12 +50,14 @@ export function FolderSizePage() {
     report,
     isScanning,
     isMutating,
+    progress,
     scanFolder,
     rescan,
     browseFolder,
     goUp,
     openInExplorer,
     moveToTrash,
+    permanentDeleteItems,
     shredItems,
   } = useFolderSize();
 
@@ -65,6 +68,7 @@ export function FolderSizePage() {
   const [sortBy, setSortBy] = useState<FolderSortKey>("size");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
+  const [confirmPermanentOpen, setConfirmPermanentOpen] = useState(false);
   const [confirmShredOpen, setConfirmShredOpen] = useState(false);
 
   useEffect(() => {
@@ -286,19 +290,21 @@ export function FolderSizePage() {
         </Stack>
       </Card>
 
-      {report.is_protected && (
-        <Card className="border-[var(--cp-warning-fg)]/40 bg-[var(--cp-warning-bg)] py-3 px-4">
-          <Stack direction="row" align="center" gap="sm">
-            <ShieldAlert
-              className="h-4 w-4 shrink-0 text-[var(--cp-warning-fg)]"
-              aria-hidden="true"
-            />
-            <Text variant="label" className="text-[var(--cp-warning-fg)]">
-              {t("folderSize.protectedBanner")}
-            </Text>
-          </Stack>
-        </Card>
-      )}
+      <OperationProgressBanner
+        visible={isScanning || isMutating}
+        title={
+          isMutating
+            ? progress?.operation === "shred"
+              ? t("folderSize.shredSelected")
+              : progress?.operation === "permanent_delete"
+                ? "Permanent Delete"
+                : t("folderSize.moveToTrash")
+            : t("folderSize.scanBtn")
+        }
+        detailPath={progress?.current_path || currentPath}
+        statsText={formatOperationStats(progress)}
+        percent={progress?.progress_percent}
+      />
 
       {/* Summary KPI + Breakdown */}
       <Grid cols={2} gap="md" className="xl:grid-cols-4">
@@ -410,7 +416,6 @@ export function FolderSizePage() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={report.is_protected}
                   leftIcon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => setConfirmTrashOpen(true)}
                 >
@@ -419,7 +424,14 @@ export function FolderSizePage() {
                 <Button
                   size="sm"
                   variant="danger"
-                  disabled={report.is_protected}
+                  leftIcon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => setConfirmPermanentOpen(true)}
+                >
+                  Permanent Delete ({selectedPaths.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
                   leftIcon={<Flame className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => setConfirmShredOpen(true)}
                 >
@@ -449,7 +461,6 @@ export function FolderSizePage() {
                 <Stack direction="row" align="center" gap="sm" className="py-3">
                   <Checkbox
                     checked={isChecked}
-                    disabled={report.is_protected}
                     onCheckedChange={() => toggleItem(item.path)}
                     aria-label={item.name}
                   />
@@ -555,6 +566,35 @@ export function FolderSizePage() {
               }}
             >
               {t("folderSize.moveToTrash")}
+            </Button>
+          </>
+        }
+      >
+        <Text variant="muted">{selectedPaths.slice(0, 4).join("\n")}</Text>
+      </Modal>
+
+      {/* Permanent Delete Confirmation Modal */}
+      <Modal
+        open={confirmPermanentOpen}
+        onOpenChange={setConfirmPermanentOpen}
+        title="Permanent Delete"
+        description={`Permanently delete ${selectedPaths.length} selected item(s) without sending to Recycle Bin? This cannot be undone.`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmPermanentOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={isMutating}
+              onClick={async () => {
+                setConfirmPermanentOpen(false);
+                const count = await permanentDeleteItems(selectedPaths);
+                setSelectedPaths([]);
+                toast.success(`Permanently deleted ${count} item(s)`);
+              }}
+            >
+              Permanent Delete
             </Button>
           </>
         }

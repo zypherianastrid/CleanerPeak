@@ -11,6 +11,7 @@ import {
   EmptyState,
   Grid,
   Modal,
+  OperationProgressBanner,
   ProgressBar,
   Stack,
   Text,
@@ -24,8 +25,18 @@ export function RegistryPage() {
   const { t } = useTranslation();
   const language = useAppStore((s) => s.language);
 
-  const { scan, issues, selectedIds, backups, isFixing, toggleIssue, fixSelected, restoreBackup } =
-    useRegistryCleaner();
+  const {
+    scan,
+    issues,
+    selectedIds,
+    backups,
+    isScanning,
+    isFixing,
+    rescan,
+    toggleIssue,
+    fixSelected,
+    restoreBackup,
+  } = useRegistryCleaner();
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
@@ -57,23 +68,45 @@ export function RegistryPage() {
         </Stack>
 
         <Stack direction="row" align="center" gap="sm">
+          <Button variant="secondary" onClick={() => void rescan()} loading={isScanning}>
+            Scan
+          </Button>
           <Button variant="secondary" onClick={() => setBackupsOpen(true)}>
             {t("registry.restoreBackup")}
           </Button>
           <Button
             onClick={() => setConfirmOpen(true)}
             loading={isFixing}
-            disabled={selectedIds.length === 0}
+            disabled={selectedIds.length === 0 || isScanning}
           >
             {t("registry.fixSelected")}
           </Button>
         </Stack>
       </Stack>
 
+      <OperationProgressBanner
+        visible={isScanning || isFixing}
+        title={isFixing ? t("registry.fixSelected") : "Scanning Registry"}
+        detailPath={
+          isFixing
+            ? `Backing up & fixing ${selectedIds.length} registry entries`
+            : "Scanning Windows Registry for orphaned keys & broken references"
+        }
+        statsText={isFixing ? `${selectedIds.length} items` : undefined}
+      />
+
       {/* Main 2-column grid matching Registry.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[minmax(0,1fr)_340px] flex-1 min-h-0">
         <Card animateEntry className="flex flex-col min-w-0 overflow-hidden px-5 py-2">
-          {issues.length === 0 ? (
+          {!scan && !isScanning ? (
+            <EmptyState
+              icon={<ShieldCheck className="h-7 w-7 text-[var(--cp-accent)]" />}
+              title="Registry cleaner masih kosong atau belum dilakukan"
+              description="Tekan tombol Scan untuk memeriksa referensi registry yang rusak atau tidak terpakai."
+              action={<Button onClick={() => void rescan()}>Mulai Scan Registry</Button>}
+              className="flex-1 border-0 bg-transparent"
+            />
+          ) : issues.length === 0 ? (
             <EmptyState
               icon={<ShieldCheck className="h-6 w-6" />}
               title={t("registry.title")}

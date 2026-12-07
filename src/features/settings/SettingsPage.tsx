@@ -20,6 +20,7 @@ import {
   TextField,
   toast,
 } from "@/components/ui";
+import { useAppInfo } from "@/hooks/useAppInfo";
 import { usePlatformAutomation } from "@/hooks/usePlatformAutomation";
 import type { ScheduleCadence } from "@/lib/bindings";
 import { formatAppError } from "@/lib/format";
@@ -70,6 +71,7 @@ export function SettingsPage() {
   const addCookieWhitelist = useAppStore((s) => s.addCookieWhitelist);
   const removeCookieWhitelist = useAppStore((s) => s.removeCookieWhitelist);
 
+  const { data: appInfo } = useAppInfo();
   const navigate = useNavigate();
   const {
     scheduler,
@@ -625,7 +627,7 @@ export function SettingsPage() {
                   <Text variant="muted">
                     {updateResult
                       ? `v${updateResult.current_version} · ${updateResult.notes}`
-                      : "v0.1.0 · Stable channel"}
+                      : `v${appInfo?.version ?? "0.2.0"} · Stable channel`}
                   </Text>
                 </Stack>
                 <Button

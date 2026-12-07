@@ -3,7 +3,7 @@ import { commands, type AppInfo } from "@/lib/bindings";
 
 const FALLBACK_INFO: AppInfo = {
   name: "CleanerPeak",
-  version: "0.1.0",
+  version: "0.2.0",
   platform: "web-preview",
   arch: "x86_64",
   is_tauri: false,

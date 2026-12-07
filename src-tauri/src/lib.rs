@@ -5,7 +5,7 @@ pub mod modules;
 pub mod services;
 
 use models::cleaner::{CleanProgressEvent, ScanProgressEvent};
-use models::disk::DuplicateScanProgressEvent;
+use models::disk::{DuplicateScanProgressEvent, OperationProgressEvent};
 use specta_typescript::Typescript;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
@@ -38,6 +38,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::registry::restore_registry_backup,
             commands::disk::list_drives,
             commands::disk::analyze_disk,
+            commands::disk::scan_disk_optimize,
             commands::disk::find_large_and_old_files,
             commands::disk::find_empty_and_broken,
             commands::disk::delete_empty_or_broken,
@@ -48,6 +49,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::disk::get_common_folder_presets,
             commands::disk::open_path_in_explorer,
             commands::disk::move_items_to_trash,
+            commands::disk::permanent_delete_items,
             commands::optimizer::list_startup_entries,
             commands::optimizer::toggle_startup_entry,
             commands::optimizer::list_processes,
@@ -59,12 +61,17 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::optimizer::check_software_updates,
             commands::optimizer::upgrade_software,
             commands::optimizer::run_app_uninstaller,
+            commands::optimizer::bulk_uninstall_apps,
             commands::optimizer::upgrade_all_software,
             commands::optimizer::resolve_app_icons,
             commands::optimizer::list_services,
             commands::optimizer::set_service_start_mode,
             commands::optimizer::list_scheduled_tasks,
             commands::optimizer::list_context_menu_items,
+            commands::optimizer::scan_drivers,
+            commands::optimizer::install_driver_updates,
+            commands::optimizer::get_driver_sources,
+            commands::optimizer::open_driver_update_settings,
             commands::monitor::get_live_system_snapshot,
             commands::monitor::list_network_processes,
             commands::monitor::list_smart_drives,
@@ -91,6 +98,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             ScanProgressEvent,
             CleanProgressEvent,
             DuplicateScanProgressEvent,
+            OperationProgressEvent,
         ])
 }
 
@@ -114,6 +122,7 @@ pub fn run() {
         .manage(commands::cleaner::ScanManagerState::default())
         .manage(modules::monitor::MonitorState::default())
         .manage(modules::monitor::GamingModeState::default())
+        .manage(modules::disk_analyzer::DiskScanCacheState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .invoke_handler(builder.invoke_handler())

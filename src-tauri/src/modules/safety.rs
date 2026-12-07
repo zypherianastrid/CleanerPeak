@@ -203,11 +203,18 @@ impl Default for SafetyGuard {
 impl SafetyGuard {
     pub fn new(exclusions: &[String]) -> Self {
         let (system_root_key, home_key, protected_prefixes) = collect_protected_prefixes();
-        let user_exclusions = exclusions
-            .iter()
-            .map(|raw| canonical_key(Path::new(raw)))
-            .filter(|k| !k.is_empty())
-            .collect();
+        let mut user_exclusions = Vec::new();
+        for raw in exclusions {
+            let p = Path::new(raw);
+            let lex = lexical_key(p);
+            if !lex.is_empty() && !user_exclusions.contains(&lex) {
+                user_exclusions.push(lex);
+            }
+            let can = canonical_key(p);
+            if !can.is_empty() && !user_exclusions.contains(&can) {
+                user_exclusions.push(can);
+            }
+        }
         Self {
             system_root_key,
             home_key,
@@ -240,6 +247,18 @@ impl SafetyGuard {
         }
         let key = lexical_key(path);
         self.is_protected_key_and_normalized(&key, &normalize_lexical(path))
+    }
+
+    /// Checks only user-configured exclusions and bare drive/filesystem roots
+    /// (used for manual user-confirmed delete/trash/shred actions).
+    pub fn is_user_excluded(&self, path: &Path) -> bool {
+        let key = canonical_key(path);
+        if key.is_empty() || (key.len() == 2 && key.ends_with(':')) || key == "/" {
+            return true;
+        }
+        self.user_exclusions
+            .iter()
+            .any(|exclusion| is_path_equal_or_descendant(&key, exclusion))
     }
 
     fn is_protected_resolved(&self, path: &Path) -> bool {

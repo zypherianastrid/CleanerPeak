@@ -7,6 +7,7 @@ import {
   type RegistryIssue,
   type RegistryScanResult,
 } from "@/lib/bindings";
+import { useAppStore } from "@/stores/appStore";
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -77,11 +78,13 @@ const PREVIEW_ISSUES: RegistryIssue[] = [
 
 export function useRegistryCleaner() {
   const queryClient = useQueryClient();
-  const [selectedIds, setSelectedIds] = useState<string[]>(PREVIEW_ISSUES.map((i) => i.id));
-  const [isFixing, setIsFixing] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
 
   const scanQuery = useQuery({
     queryKey: ["registryScan"],
+    enabled: false,
     queryFn: async (): Promise<RegistryScanResult> => {
       if (!isTauriRuntime()) {
         return {
@@ -95,6 +98,28 @@ export function useRegistryCleaner() {
       return res;
     },
   });
+
+  const rescan = useCallback(async () => {
+    await runExclusiveOperation(
+      { id: "registry_scan", label: "Registry Scan", route: "/registry" },
+      async () => {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 250));
+          const preview = {
+            issue_count: PREVIEW_ISSUES.length,
+            issues: PREVIEW_ISSUES,
+            backup_ready: true,
+          };
+          queryClient.setQueryData(["registryScan"], preview);
+          setSelectedIds(PREVIEW_ISSUES.map((i) => i.id));
+          return;
+        }
+        const res = await commands.scanRegistry();
+        queryClient.setQueryData(["registryScan"], res);
+        setSelectedIds(res.issues.map((i) => i.id));
+      },
+    );
+  }, [queryClient, runExclusiveOperation]);
 
   const backupsQuery = useQuery({
     queryKey: ["registryBackups"],
@@ -115,23 +140,39 @@ export function useRegistryCleaner() {
   }, []);
 
   const fixSelected = useCallback(async (): Promise<FixRegistryReport> => {
-    setIsFixing(true);
-    try {
-      const targetIssues = issues.filter((i) => selectedIds.includes(i.id));
-      if (!isTauriRuntime()) {
-        await new Promise((r) => setTimeout(r, 250));
-        const backupId = `reg-bk-${Date.now()}`;
-        const backupEntry: RegistryBackupSummary = {
-          backup_id: backupId,
-          created_unix: Math.floor(Date.now() / 1000),
-          entry_count: targetIssues.length,
-          reg_file_path: `C:\\Users\\User\\AppData\\Local\\CleanerPeak\\registry_backups\\${backupId}.reg`,
-          restored: false,
-        };
-        queryClient.setQueryData<RegistryBackupSummary[]>(["registryBackups"], (prev = []) => [
-          backupEntry,
-          ...prev,
-        ]);
+    const res = await runExclusiveOperation(
+      { id: "registry_fix", label: "Registry Fix", route: "/registry" },
+      async () => {
+        const targetIssues = issues.filter((i) => selectedIds.includes(i.id));
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 250));
+          const backupId = `reg-bk-${Date.now()}`;
+          const backupEntry: RegistryBackupSummary = {
+            backup_id: backupId,
+            created_unix: Math.floor(Date.now() / 1000),
+            entry_count: targetIssues.length,
+            reg_file_path: `C:\\Users\\User\\AppData\\Local\\CleanerPeak\\registry_backups\\${backupId}.reg`,
+            restored: false,
+          };
+          queryClient.setQueryData<RegistryBackupSummary[]>(["registryBackups"], (prev = []) => [
+            backupEntry,
+            ...prev,
+          ]);
+          const remaining = issues.filter((i) => !selectedIds.includes(i.id));
+          queryClient.setQueryData<RegistryScanResult>(["registryScan"], {
+            issue_count: remaining.length,
+            issues: remaining,
+            backup_ready: true,
+          });
+          setSelectedIds(remaining.map((i) => i.id));
+          return {
+            backup_id: backupId,
+            dry_run: false,
+            fixed_count: targetIssues.length,
+            failed_count: 0,
+          };
+        }
+        const report = await commands.fixRegistryIssues(targetIssues, false);
         const remaining = issues.filter((i) => !selectedIds.includes(i.id));
         queryClient.setQueryData<RegistryScanResult>(["registryScan"], {
           issue_count: remaining.length,
@@ -139,23 +180,19 @@ export function useRegistryCleaner() {
           backup_ready: true,
         });
         setSelectedIds(remaining.map((i) => i.id));
-        return {
-          backup_id: backupId,
-          dry_run: false,
-          fixed_count: targetIssues.length,
-          failed_count: 0,
-        };
+        void queryClient.invalidateQueries({ queryKey: ["registryBackups"] });
+        return report;
+      },
+    );
+    return (
+      res ?? {
+        backup_id: null,
+        dry_run: false,
+        fixed_count: 0,
+        failed_count: 0,
       }
-      const report = await commands.fixRegistryIssues(targetIssues, false);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["registryScan"] }),
-        queryClient.invalidateQueries({ queryKey: ["registryBackups"] }),
-      ]);
-      return report;
-    } finally {
-      setIsFixing(false);
-    }
-  }, [issues, queryClient, selectedIds]);
+    );
+  }, [issues, queryClient, runExclusiveOperation, selectedIds]);
 
   const restoreBackup = useCallback(
     async (backupId: string) => {
@@ -185,8 +222,10 @@ export function useRegistryCleaner() {
     issues,
     selectedIds,
     backups: backupsQuery.data ?? [],
-    isLoading: scanQuery.isLoading,
-    isFixing,
+    isLoading: false,
+    isScanning: activeOperation?.id === "registry_scan",
+    isFixing: activeOperation?.id === "registry_fix",
+    rescan,
     toggleIssue,
     fixSelected,
     restoreBackup,

@@ -25,34 +25,30 @@ if errorlevel 1 (
     corepack enable >nul 2>nul
 )
 
-echo [1/4] Ensuring 64-bit Windows Rust target (x86_64-pc-windows-msvc)...
-rustup target add x86_64-pc-windows-msvc
+echo [1/3] Checking 64-bit Windows Rust target (x86_64-pc-windows-msvc)...
+rustup target list --installed | findstr /I /C:"x86_64-pc-windows-msvc" >nul 2>nul
 if errorlevel 1 (
-    echo [ERROR] Failed to verify Rust target x86_64-pc-windows-msvc.
-    goto :fail
+    rustup target add x86_64-pc-windows-msvc
+    if errorlevel 1 (
+        echo [ERROR] Failed to verify Rust target x86_64-pc-windows-msvc.
+        goto :fail
+    )
+) else (
+    echo   Target x86_64-pc-windows-msvc already installed.
 )
 
 echo.
-echo [2/4] Installing frontend dependencies...
-if not exist "node_modules" (
+echo [2/3] Checking frontend dependencies...
+if not exist "node_modules\.pnpm" (
     call pnpm install
     if errorlevel 1 goto :fail
 ) else (
-    call pnpm install --offline >nul 2>nul
-    if errorlevel 1 call pnpm install
-    if errorlevel 1 goto :fail
+    echo   node_modules already present, skipping install.
 )
 
 echo.
-echo [3/4] Building CleanerPeak frontend bundle...
-call pnpm build
-if errorlevel 1 (
-    echo [ERROR] Frontend build failed.
-    goto :fail
-)
-
-echo.
-echo [4/4] Packaging 64-bit NSIS Setup (.exe) with CleanerPeak branding...
+echo [3/3] Building frontend and packaging 64-bit NSIS Setup (.exe)...
+set "CARGO_INCREMENTAL=1"
 call pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
 if errorlevel 1 (
     echo [ERROR] Tauri NSIS installer build failed.

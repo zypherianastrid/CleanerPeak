@@ -172,8 +172,8 @@ export function usePlatformAutomation() {
     try {
       if (!isTauriRuntime()) {
         const res: UpdateCheckResult = {
-          current_version: "0.1.0",
-          latest_version: "0.1.0",
+          current_version: "0.2.0",
+          latest_version: "0.2.0",
           update_available: false,
           channel: "stable",
           notes: "CleanerPeak is running the latest verified release.",

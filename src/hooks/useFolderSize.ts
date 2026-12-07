@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useOperationProgress } from "@/hooks/useOperationProgress";
 import {
   commands,
   type CommonFolderPreset,
@@ -169,7 +170,7 @@ function buildGenericPreviewReport(targetPath: string): FolderSizeReport {
     total_folders: 9,
     scan_ms: 24,
     truncated: false,
-    is_protected: normalized.toLowerCase().includes("\\windows"),
+    is_protected: false,
     items: [
       {
         name: "Cache & Assets",
@@ -215,7 +216,7 @@ export function triggerTextDownload(filename: string, content: string, mimeType:
   URL.revokeObjectURL(url);
 }
 
-export function useFolderSize() {
+export function useFolderSize(externalPath?: string) {
   const queryClient = useQueryClient();
   const protectedPaths = useAppStore((s) => s.protectedPaths);
 
@@ -228,14 +229,20 @@ export function useFolderSize() {
   });
 
   const presets = presetsQuery.data ?? PREVIEW_PRESETS;
-  const defaultPath = presets[0]?.path ?? "C:\\Users\\User\\Downloads";
+  const defaultPath = "C:\\";
 
-  const [currentPath, setCurrentPath] = useState<string>(defaultPath);
-  const [isMutating, setIsMutating] = useState(false);
+  const [internalPath, setInternalPath] = useState<string>(defaultPath);
+  const currentPath = externalPath ?? internalPath;
+  const setCurrentPath = setInternalPath;
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const { progress } = useOperationProgress(["folder_size", "trash", "permanent_delete", "shred"]);
 
   const reportQuery = useQuery({
     queryKey: ["folderSizeReport", currentPath],
-    staleTime: 2 * 60_000,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<FolderSizeReport> => {
       if (!isTauriRuntime()) {
@@ -249,15 +256,23 @@ export function useFolderSize() {
     async (targetPath: string) => {
       const trimmed = targetPath.trim();
       if (!trimmed) return;
-      setCurrentPath(trimmed);
-      await queryClient.invalidateQueries({ queryKey: ["folderSizeReport", trimmed] });
+      await runExclusiveOperation(
+        { id: "folder_size", label: `Folder Size Scan (${trimmed})`, route: "/folder-size" },
+        async () => {
+          setCurrentPath(trimmed);
+          const data = !isTauriRuntime()
+            ? buildGenericPreviewReport(trimmed)
+            : await commands.inspectFolderSize(trimmed, protectedPaths);
+          queryClient.setQueryData(["folderSizeReport", trimmed], data);
+        },
+      );
     },
-    [queryClient],
+    [protectedPaths, queryClient, runExclusiveOperation],
   );
 
   const rescan = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: ["folderSizeReport", currentPath] });
-  }, [currentPath, queryClient]);
+    await scanFolder(currentPath);
+  }, [currentPath, scanFolder]);
 
   const browseFolder = useCallback(async (): Promise<string | null> => {
     if (!isTauriRuntime()) {
@@ -287,72 +302,142 @@ export function useFolderSize() {
     await commands.openPathInExplorer(path);
   }, []);
 
+  const applyOptimisticRemoval = useCallback(
+    (paths: string[]) => {
+      const removeSet = new Set(paths);
+      queryClient.setQueryData<FolderSizeReport>(["folderSizeReport", currentPath], (prev) => {
+        if (!prev) return prev;
+        let removedFiles = 0;
+        let removedFolders = 0;
+        const remaining = prev.items.filter((i) => {
+          if (!removeSet.has(i.path)) return true;
+          if (i.is_dir) {
+            removedFolders += 1 + (i.folder_count ?? 0);
+            removedFiles += i.file_count ?? 0;
+          } else {
+            removedFiles += 1;
+          }
+          return false;
+        });
+        const totalSize = remaining.reduce((acc, i) => acc + (i.size_bytes ?? 0), 0);
+        const denom = Math.max(1, totalSize);
+        const recalculated = remaining.map((i) => ({
+          ...i,
+          percentage: Math.round(((i.size_bytes ?? 0) / denom) * 1000) / 10,
+        }));
+        return {
+          ...prev,
+          items: recalculated,
+          total_size_bytes: totalSize,
+          total_files: Math.max(0, prev.total_files - removedFiles),
+          total_folders: Math.max(0, prev.total_folders - removedFolders),
+        };
+      });
+    },
+    [currentPath, queryClient],
+  );
+
   const moveToTrash = useCallback(
     async (paths: string[]): Promise<number> => {
       if (paths.length === 0) return 0;
-      setIsMutating(true);
-      try {
-        if (!isTauriRuntime()) {
-          await new Promise((r) => setTimeout(r, 200));
-          const removeSet = new Set(paths);
-          queryClient.setQueryData<FolderSizeReport>(["folderSizeReport", currentPath], (prev) => {
-            if (!prev) return prev;
-            const remaining = prev.items.filter((i) => !removeSet.has(i.path));
-            const totalSize = remaining.reduce((acc, i) => acc + (i.size_bytes ?? 0), 0);
-            return {
-              ...prev,
-              items: remaining,
-              total_size_bytes: totalSize,
-            };
-          });
-          return paths.length;
-        }
-        const moved = await commands.moveItemsToTrash(paths, protectedPaths);
-        await queryClient.invalidateQueries({ queryKey: ["folderSizeReport", currentPath] });
-        return moved;
-      } finally {
-        setIsMutating(false);
-      }
+      const res = await runExclusiveOperation(
+        { id: "folder_trash", label: "Move items to Trash", route: "/folder-size" },
+        async () => {
+          if (!isTauriRuntime()) {
+            await new Promise((r) => setTimeout(r, 200));
+            applyOptimisticRemoval(paths);
+            return paths.length;
+          }
+          const moved = await commands.moveItemsToTrash(paths, protectedPaths);
+          if (moved >= paths.length) {
+            applyOptimisticRemoval(paths);
+          } else {
+            const refreshed = await commands.inspectFolderSize(currentPath, protectedPaths);
+            queryClient.setQueryData(["folderSizeReport", currentPath], refreshed);
+          }
+          return moved;
+        },
+      );
+      return res ?? 0;
     },
-    [currentPath, protectedPaths, queryClient],
+    [applyOptimisticRemoval, currentPath, protectedPaths, queryClient, runExclusiveOperation],
+  );
+
+  const permanentDeleteItems = useCallback(
+    async (paths: string[]): Promise<number> => {
+      if (paths.length === 0) return 0;
+      const res = await runExclusiveOperation(
+        { id: "folder_perm_delete", label: "Permanent Delete", route: "/folder-size" },
+        async () => {
+          if (!isTauriRuntime()) {
+            await new Promise((r) => setTimeout(r, 150));
+            applyOptimisticRemoval(paths);
+            return paths.length;
+          }
+          const deleted = await commands.permanentDeleteItems(paths, protectedPaths);
+          if (deleted >= paths.length) {
+            applyOptimisticRemoval(paths);
+          } else {
+            const refreshed = await commands.inspectFolderSize(currentPath, protectedPaths);
+            queryClient.setQueryData(["folderSizeReport", currentPath], refreshed);
+          }
+          return deleted;
+        },
+      );
+      return res ?? 0;
+    },
+    [applyOptimisticRemoval, currentPath, protectedPaths, queryClient, runExclusiveOperation],
   );
 
   const shredItems = useCallback(
     async (paths: string[], method: ShredMethod = "dod3_pass"): Promise<number> => {
       if (paths.length === 0) return 0;
-      setIsMutating(true);
-      try {
-        if (!isTauriRuntime()) {
-          await new Promise((r) => setTimeout(r, 200));
-          const removeSet = new Set(paths);
-          queryClient.setQueryData<FolderSizeReport>(["folderSizeReport", currentPath], (prev) => {
-            if (!prev) return prev;
-            const remaining = prev.items.filter((i) => !removeSet.has(i.path));
-            const totalSize = remaining.reduce((acc, i) => acc + (i.size_bytes ?? 0), 0);
-            return {
-              ...prev,
-              items: remaining,
-              total_size_bytes: totalSize,
-            };
-          });
-          return paths.length;
-        }
-        const report = await commands.shredFiles(paths, method, protectedPaths);
-        await queryClient.invalidateQueries({ queryKey: ["folderSizeReport", currentPath] });
-        return report.shredded_count;
-      } finally {
-        setIsMutating(false);
-      }
+      const res = await runExclusiveOperation(
+        { id: "folder_shred", label: "Shred Selected Files", route: "/folder-size" },
+        async () => {
+          if (!isTauriRuntime()) {
+            await new Promise((r) => setTimeout(r, 200));
+            applyOptimisticRemoval(paths);
+            return paths.length;
+          }
+          const report = await commands.shredFiles(paths, method, protectedPaths);
+          if (report.shredded_count >= paths.length) {
+            applyOptimisticRemoval(paths);
+          } else {
+            const refreshed = await commands.inspectFolderSize(currentPath, protectedPaths);
+            queryClient.setQueryData(["folderSizeReport", currentPath], refreshed);
+          }
+          return report.shredded_count;
+        },
+      );
+      return res ?? 0;
     },
-    [currentPath, protectedPaths, queryClient],
+    [applyOptimisticRemoval, currentPath, protectedPaths, queryClient, runExclusiveOperation],
   );
+
+  const emptyReport: FolderSizeReport = {
+    root_path: currentPath,
+    parent_path: currentPath.length > 3 ? currentPath.replace(/\\[^\\]+$/, "") || "C:\\" : null,
+    total_size_bytes: 0,
+    total_files: 0,
+    total_folders: 0,
+    scan_ms: 0,
+    truncated: false,
+    is_protected: false,
+    items: [],
+    breakdown: [],
+  };
 
   return {
     currentPath,
     presets,
-    report: reportQuery.data ?? buildGenericPreviewReport(currentPath),
-    isScanning: reportQuery.isFetching || reportQuery.isLoading,
-    isMutating,
+    report: reportQuery.data ?? emptyReport,
+    isScanning: activeOperation?.id === "folder_size",
+    isMutating:
+      activeOperation?.id === "folder_trash" ||
+      activeOperation?.id === "folder_perm_delete" ||
+      activeOperation?.id === "folder_shred",
+    progress,
     error: reportQuery.error,
     scanFolder,
     rescan,
@@ -360,6 +445,7 @@ export function useFolderSize() {
     goUp,
     openInExplorer,
     moveToTrash,
+    permanentDeleteItems,
     shredItems,
   };
 }

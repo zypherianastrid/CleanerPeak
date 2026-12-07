@@ -19,9 +19,11 @@ import {
   Card,
   Checkbox,
   Divider,
+  EmptyState,
   Grid,
   IconButton,
   Modal,
+  OperationProgressBanner,
   ProgressBar,
   Stack,
   Tabs,
@@ -137,6 +139,18 @@ export function PrivacyPage() {
         </Stack>
       </Stack>
 
+      <OperationProgressBanner
+        visible={isScanning || isCleaning}
+        title={isCleaning ? t("privacy.cleanSelected") : t("privacy.rescan")}
+        detailPath={
+          isCleaning
+            ? selectedBrowsers.length > 0
+              ? `Cleaning browser traces & caches: ${selectedBrowsers.join(", ")}`
+              : `Cleaning ${selectedAppIds.length} app caches`
+            : "Scanning Chrome, Edge, Firefox, Brave, Opera & app caches"
+        }
+      />
+
       <Tabs
         value={subTab}
         onValueChange={setSubTab}
@@ -181,7 +195,17 @@ export function PrivacyPage() {
 
       {/* Main 2-column grid matching Privacy.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_360px] flex-1 min-h-0">
-        {subTab === "browsers" ? (
+        {!scan && !isScanning ? (
+          <Card className="flex flex-col items-center justify-center py-14">
+            <EmptyState
+              icon={<Shield className="h-7 w-7 text-[var(--cp-accent)]" />}
+              title="Privacy masih kosong"
+              description="Tekan tombol Scan untuk memeriksa cache browser, cookies, riwayat, dan cache aplikasi."
+              action={<Button onClick={() => void rescan()}>Mulai Scan Privacy</Button>}
+              className="border-0 bg-transparent"
+            />
+          </Card>
+        ) : subTab === "browsers" ? (
           <Card animateEntry className="px-5 py-2">
             {browsers.map((browser, idx) => {
               const isSelected = selectedBrowsers.includes(browser.id);

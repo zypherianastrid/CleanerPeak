@@ -8,6 +8,7 @@ import {
   CircularProgress,
   Divider,
   Grid,
+  OperationProgressBanner,
   ProgressBar,
   Skeleton,
   Stack,
@@ -15,6 +16,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useHealthCheck } from "@/hooks/useHealthCheck";
+import { formatOperationStats } from "@/hooks/useOperationProgress";
 import { formatAppError, formatBytes, formatRelativeScanTime, getGreetingKey } from "@/lib/format";
 import { useAppStore } from "@/stores/appStore";
 
@@ -22,7 +24,7 @@ export function HealthCheckPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const language = useAppStore((s) => s.language);
-  const { summary, isLoading, isScanning, rescan } = useHealthCheck();
+  const { summary, isLoading, isScanning, progress, rescan } = useHealthCheck();
 
   const greetingKey = getGreetingKey();
   const greeting =
@@ -39,6 +41,7 @@ export function HealthCheckPage() {
   const handleScan = async () => {
     try {
       const next = await rescan();
+      if (!next) return;
       toast.success(t("health.scanAgain"), {
         description: `${t("health.healthScore")}: ${next.score}`,
       });
@@ -88,6 +91,17 @@ export function HealthCheckPage() {
           {isScanning ? t("health.scanning") : t("health.scanAgain")}
         </Button>
       </Stack>
+
+      <OperationProgressBanner
+        visible={isScanning || isLoading}
+        title={t("health.scanning")}
+        detailPath={
+          progress?.current_path ||
+          "Scanning system temp files, browser traces, startup apps & memory"
+        }
+        statsText={formatOperationStats(progress)}
+        percent={progress?.progress_percent}
+      />
 
       <Grid cols={2} gap="lg" className="lg:grid-cols-[340px_1fr] flex-1 min-h-0">
         {/* Left: Health Score Ring */}

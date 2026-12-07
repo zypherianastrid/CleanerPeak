@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rayon::prelude::*;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use walkdir::WalkDir;
 
 use crate::error::AppError;
@@ -124,25 +125,45 @@ fn collect_files_in_dir(dir: &Path, category_id: &str) -> (u64, Vec<ScannedFileI
     (total, files)
 }
 
-fn count_sqlite_rows_readonly(db_path: &Path, sql: &str) -> u32 {
+fn with_readonly_sqlite<T>(db_path: &Path, f: impl Fn(&Connection) -> Option<T>) -> Option<T> {
     if !db_path.exists() {
-        return 0;
+        return None;
     }
-    // Copy to temporary file to avoid lock contention with running browsers
+
+    // Fast path: open directly read-only without copying tens/hundreds of MBs to %TEMP%.
+    if let Ok(conn) = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) {
+        let _ = conn.busy_timeout(Duration::from_millis(15));
+        if let Some(res) = f(&conn) {
+            return Some(res);
+        }
+    }
+
+    // Fallback when a running browser holds an exclusive lock on Windows.
     let tmp = std::env::temp_dir().join(format!("cp_db_{}.sqlite", uuid::Uuid::new_v4()));
-    let opened = if std::fs::copy(db_path, &tmp).is_ok() {
-        Connection::open(&tmp).ok()
+    let result = if std::fs::copy(db_path, &tmp).is_ok() {
+        Connection::open_with_flags(
+            &tmp,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()
+        .and_then(|conn| f(&conn))
     } else {
-        Connection::open(db_path).ok()
+        None
     };
 
-    let count = opened
-        .and_then(|conn| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).ok())
-        .unwrap_or(0)
-        .max(0) as u32;
-
     let _ = std::fs::remove_file(&tmp);
-    count
+    result
+}
+
+fn count_sqlite_rows_readonly(db_path: &Path, sql: &str) -> u32 {
+    with_readonly_sqlite(db_path, |conn| {
+        conn.query_row(sql, [], |row| row.get::<_, i64>(0)).ok()
+    })
+    .unwrap_or(0)
+    .max(0) as u32
 }
 
 fn find_chromium_profiles(root: &Path) -> Vec<PathBuf> {
@@ -299,33 +320,19 @@ fn count_non_whitelisted_cookies(
     let Ok((safe_table, safe_col)) = validate_cookie_schema(table, col) else {
         return 0;
     };
-    if !db_path.exists() {
-        return 0;
-    }
-    let tmp = std::env::temp_dir().join(format!("cp_cookies_{}.sqlite", uuid::Uuid::new_v4()));
-    let opened = if std::fs::copy(db_path, &tmp).is_ok() {
-        Connection::open(&tmp).ok()
-    } else {
-        Connection::open(db_path).ok()
-    };
-
-    let count = opened
-        .and_then(|conn| {
-            let query = format!("SELECT {safe_col} FROM {safe_table}");
-            let mut stmt = conn.prepare(&query).ok()?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).ok()?;
-            let mut total = 0u32;
-            for host in rows.flatten() {
-                if !is_cookie_whitelisted(&host, whitelist) {
-                    total += 1;
-                }
+    with_readonly_sqlite(db_path, |conn| {
+        let query = format!("SELECT {safe_col} FROM {safe_table}");
+        let mut stmt = conn.prepare(&query).ok()?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).ok()?;
+        let mut total = 0u32;
+        for host in rows.flatten() {
+            if !is_cookie_whitelisted(&host, whitelist) {
+                total += 1;
             }
-            Some(total)
-        })
-        .unwrap_or(0);
-
-    let _ = std::fs::remove_file(&tmp);
-    count
+        }
+        Some(total)
+    })
+    .unwrap_or(0)
 }
 
 // [OPTIMASI-#4] Fast parallel browser trace counter for Health Check

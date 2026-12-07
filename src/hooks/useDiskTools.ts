@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOperationProgress } from "@/hooks/useOperationProgress";
 import {
   commands,
   type DiskAnalysisResult,
@@ -147,9 +148,18 @@ export function useDiskTools() {
   const [selectedDrive, setSelectedDrive] = useState("C:\\");
   const [currentPath, setCurrentPath] = useState("C:\\");
   const [pathStack, setPathStack] = useState<string[]>(["C:\\"]);
-  const [largeFiles, setLargeFiles] = useState<LargeOldFileItem[]>(PREVIEW_LARGE_FILES);
-  const [emptyItems, setEmptyItems] = useState<EmptyOrBrokenItem[]>(PREVIEW_EMPTY_ITEMS);
-  const [isScanning, setIsScanning] = useState(false);
+  const [largeFiles, setLargeFiles] = useState<LargeOldFileItem[]>([]);
+  const [emptyItems, setEmptyItems] = useState<EmptyOrBrokenItem[]>([]);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const { progress } = useOperationProgress([
+    "disk_analyze",
+    "disk_large_old",
+    "disk_empty",
+    "disk_delete_empty",
+    "shred",
+    "wipe",
+  ]);
 
   const drivesQuery = useQuery({
     queryKey: ["drives"],
@@ -167,24 +177,11 @@ export function useDiskTools() {
 
   const analysisQuery = useQuery({
     queryKey: ["diskAnalysis", currentPath],
+    enabled: false,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<DiskAnalysisResult> => {
       if (!isTauriRuntime()) {
-        if (currentPath === "C:\\") return PREVIEW_ANALYSIS;
-        const match = PREVIEW_ANALYSIS.tree.children.find((c) => c.path === currentPath);
-        if (match) {
-          return {
-            root_path: match.path,
-            total_scanned_bytes: match.size_bytes,
-            tree: match,
-            largest_folders: match.children.map((c) => ({
-              name: c.path,
-              path: c.path,
-              size_bytes: c.size_bytes,
-            })),
-          };
-        }
         return PREVIEW_ANALYSIS;
       }
       return commands.analyzeDisk(currentPath, 2);
@@ -216,96 +213,138 @@ export function useDiskTools() {
   }, []);
 
   const rescanDisk = useCallback(async () => {
-    setIsScanning(true);
-    try {
-      await queryClient.invalidateQueries({ queryKey: ["diskAnalysis", currentPath] });
-    } finally {
-      setIsScanning(false);
-    }
-  }, [currentPath, queryClient]);
+    await runExclusiveOperation(
+      { id: "disk_analyze", label: `Disk Analysis (${currentPath})`, route: "/disk" },
+      async () => {
+        const res = !isTauriRuntime()
+          ? PREVIEW_ANALYSIS
+          : await commands.analyzeDisk(currentPath, 2);
+        queryClient.setQueryData(["diskAnalysis", currentPath], res);
+      },
+    );
+  }, [currentPath, queryClient, runExclusiveOperation]);
 
   const scanLargeOld = useCallback(
     async (minSizeMb: number, minAgeDays: number) => {
-      setIsScanning(true);
-      try {
-        if (!isTauriRuntime()) {
-          setLargeFiles(
-            PREVIEW_LARGE_FILES.filter(
-              (f) => (f.size_bytes ?? 0) >= minSizeMb * 1024 * 1024 && f.age_days >= minAgeDays,
-            ),
+      await runExclusiveOperation(
+        { id: "disk_large_old", label: "Large & Old Files Scan", route: "/disk" },
+        async () => {
+          if (!isTauriRuntime()) {
+            setLargeFiles(
+              PREVIEW_LARGE_FILES.filter(
+                (f) => (f.size_bytes ?? 0) >= minSizeMb * 1024 * 1024 && f.age_days >= minAgeDays,
+              ),
+            );
+            return;
+          }
+          const items = await commands.findLargeAndOldFiles(
+            currentPath,
+            minSizeMb,
+            minAgeDays,
+            protectedPaths,
           );
-          return;
-        }
-        const items = await commands.findLargeAndOldFiles(
-          currentPath,
-          minSizeMb,
-          minAgeDays,
-          protectedPaths,
-        );
-        setLargeFiles(items);
-      } finally {
-        setIsScanning(false);
-      }
+          setLargeFiles(items);
+        },
+      );
     },
-    [currentPath, protectedPaths],
+    [currentPath, protectedPaths, runExclusiveOperation],
   );
 
   const scanEmptyBroken = useCallback(async () => {
-    setIsScanning(true);
-    try {
-      if (!isTauriRuntime()) {
-        setEmptyItems(PREVIEW_EMPTY_ITEMS);
-        return;
-      }
-      const items = await commands.findEmptyAndBroken(currentPath, protectedPaths);
-      setEmptyItems(items);
-    } finally {
-      setIsScanning(false);
-    }
-  }, [currentPath, protectedPaths]);
+    await runExclusiveOperation(
+      { id: "disk_empty", label: "Empty Folders & Shortcuts Scan", route: "/disk" },
+      async () => {
+        if (!isTauriRuntime()) {
+          setEmptyItems(PREVIEW_EMPTY_ITEMS);
+          return;
+        }
+        const items = await commands.findEmptyAndBroken(currentPath, protectedPaths);
+        setEmptyItems(items);
+      },
+    );
+  }, [currentPath, protectedPaths, runExclusiveOperation]);
 
   const removeEmptyItems = useCallback(
     async (paths: string[]) => {
-      if (!isTauriRuntime()) {
-        setEmptyItems((prev) => prev.filter((item) => !paths.includes(item.path)));
-        return paths.length;
-      }
-      const count = await commands.deleteEmptyOrBroken(paths, protectedPaths);
-      setEmptyItems((prev) => prev.filter((item) => !paths.includes(item.path)));
-      return count;
+      const res = await runExclusiveOperation(
+        { id: "disk_delete_empty", label: "Delete Empty Folders", route: "/disk" },
+        async () => {
+          if (!isTauriRuntime()) {
+            setEmptyItems((prev) => prev.filter((item) => !paths.includes(item.path)));
+            return paths.length;
+          }
+          const count = await commands.deleteEmptyOrBroken(paths, protectedPaths);
+          setEmptyItems((prev) => prev.filter((item) => !paths.includes(item.path)));
+          return count;
+        },
+      );
+      return res ?? 0;
     },
-    [protectedPaths],
+    [protectedPaths, runExclusiveOperation],
   );
 
   const shredPaths = useCallback(
     async (paths: string[], method: ShredMethod) => {
-      if (!isTauriRuntime()) {
-        return {
-          shredded_count: paths.length,
+      const res = await runExclusiveOperation(
+        { id: "disk_shred", label: "Shred Files", route: "/disk" },
+        async () => {
+          if (!isTauriRuntime()) {
+            return {
+              shredded_count: paths.length,
+              skipped_protected: 0,
+              failed_count: 0,
+              shredded_bytes: 1_048_576,
+            };
+          }
+          return await commands.shredFiles(paths, method, protectedPaths);
+        },
+      );
+      return (
+        res ?? {
+          shredded_count: 0,
           skipped_protected: 0,
           failed_count: 0,
-          shredded_bytes: 1_048_576,
-        };
-      }
-      return commands.shredFiles(paths, method, protectedPaths);
+          shredded_bytes: 0,
+        }
+      );
     },
-    [protectedPaths],
+    [protectedPaths, runExclusiveOperation],
   );
 
   const wipeFreeSpace = useCallback(
     async (maxMb: number, method: ShredMethod, dryRun: boolean) => {
-      if (!isTauriRuntime()) {
-        return {
+      const res = await runExclusiveOperation(
+        { id: "disk_wipe", label: "Wipe Free Space", route: "/disk" },
+        async () => {
+          if (!isTauriRuntime()) {
+            return {
+              drive_root: selectedDrive,
+              method,
+              wiped_bytes: maxMb * 1024 * 1024,
+              dry_run: dryRun,
+            };
+          }
+          return await commands.wipeFreeSpace(selectedDrive, maxMb, method, dryRun);
+        },
+      );
+      return (
+        res ?? {
           drive_root: selectedDrive,
           method,
-          wiped_bytes: maxMb * 1024 * 1024,
+          wiped_bytes: 0,
           dry_run: dryRun,
-        };
-      }
-      return commands.wipeFreeSpace(selectedDrive, maxMb, method, dryRun);
+        }
+      );
     },
-    [selectedDrive],
+    [runExclusiveOperation, selectedDrive],
   );
+
+  const emptyAnalysis: DiskAnalysisResult = {
+    root_path: currentPath,
+    total_scanned_bytes: 0,
+    tree: { name: currentPath, path: currentPath, size_bytes: 0, file_count: 0, children: [] },
+    largest_folders: [],
+  };
 
   return {
     drives: drivesQuery.data ?? PREVIEW_DRIVES,
@@ -313,10 +352,18 @@ export function useDiskTools() {
     selectedDrive,
     currentPath,
     pathStack,
-    analysis: analysisQuery.data ?? PREVIEW_ANALYSIS,
+    analysis: analysisQuery.data ?? emptyAnalysis,
     largeFiles,
     emptyItems,
-    isScanning,
+    isScanning:
+      activeOperation?.id === "disk_analyze" ||
+      activeOperation?.id === "disk_large_old" ||
+      activeOperation?.id === "disk_empty",
+    isMutating:
+      activeOperation?.id === "disk_delete_empty" ||
+      activeOperation?.id === "disk_shred" ||
+      activeOperation?.id === "disk_wipe",
+    progress,
     selectDrive,
     drillDown,
     navigateBreadcrumb,

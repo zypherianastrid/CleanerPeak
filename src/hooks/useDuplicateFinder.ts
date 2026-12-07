@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
-  events,
   type DuplicateGroup,
   type DuplicateScanResult,
   type DuplicateStage,
@@ -97,26 +96,20 @@ export function useDuplicateFinder() {
     defaultSelectedPaths(PREVIEW_DUPLICATES.groups),
   );
   const [stage, setStage] = useState<DuplicateStage>("completed");
-  const [isScanning, setIsScanning] = useState(false);
-  const [isCleaning, setIsCleaning] = useState(false);
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+  const scanProgress = useAppStore((s) => s.dupProgress);
+  const cleanProgress = useAppStore((s) => s.cleanProgress);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    void events.duplicateScanProgressEvent
-      .listen((ev) => {
-        setStage(ev.payload.stage);
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, []);
+    if (scanProgress) {
+      setStage(scanProgress.stage);
+    }
+  }, [scanProgress]);
 
   const scanQuery = useQuery({
     queryKey: ["duplicatesScan", scanRoot],
+    enabled: false,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<DuplicateScanResult> => {
@@ -154,35 +147,74 @@ export function useDuplicateFinder() {
   const rescan = useCallback(
     async (customPath?: string) => {
       const target = customPath ?? scanRoot;
-      if (customPath) setScanRoot(customPath);
-      setIsScanning(true);
-      setStage("size_group");
-      try {
-        if (!isTauriRuntime()) {
-          await new Promise((r) => setTimeout(r, 150));
-          setStage("partial_hash");
-          await new Promise((r) => setTimeout(r, 150));
-          setStage("full_hash");
-          await new Promise((r) => setTimeout(r, 150));
+      await runExclusiveOperation(
+        { id: "duplicates_scan", label: "Duplicate Finder Scan", route: "/duplicates" },
+        async () => {
+          if (customPath) setScanRoot(customPath);
+          setStage("size_group");
+          if (!isTauriRuntime()) {
+            await new Promise((r) => setTimeout(r, 150));
+            setStage("partial_hash");
+            await new Promise((r) => setTimeout(r, 150));
+            setStage("full_hash");
+            await new Promise((r) => setTimeout(r, 150));
+            setStage("completed");
+            queryClient.setQueryData(["duplicatesScan", target], PREVIEW_DUPLICATES);
+            setSelectedPaths(defaultSelectedPaths(PREVIEW_DUPLICATES.groups));
+            return;
+          }
+          const res = await commands.scanDuplicates(target, 64, protectedPaths);
+          queryClient.setQueryData(["duplicatesScan", target], res);
+          setSelectedPaths(defaultSelectedPaths(res.groups));
           setStage("completed");
-          queryClient.setQueryData(["duplicatesScan", target], PREVIEW_DUPLICATES);
-          setSelectedPaths(defaultSelectedPaths(PREVIEW_DUPLICATES.groups));
-          return;
-        }
-        await queryClient.invalidateQueries({ queryKey: ["duplicatesScan", target] });
-      } finally {
-        setIsScanning(false);
-      }
+        },
+      );
     },
-    [queryClient, scanRoot],
+    [protectedPaths, queryClient, runExclusiveOperation, scanRoot],
   );
 
   const quarantineSelected = useCallback(async () => {
     if (selectedPaths.length === 0) return 0;
-    setIsCleaning(true);
-    try {
-      if (!isTauriRuntime()) {
-        await new Promise((r) => setTimeout(r, 250));
+    const res = await runExclusiveOperation(
+      { id: "duplicates_clean", label: "Quarantine Duplicates", route: "/duplicates" },
+      async () => {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 250));
+          const nextGroups = groups
+            .map((g) => ({
+              ...g,
+              copies: g.copies.filter((c) => !selectedPaths.includes(c.path)),
+            }))
+            .filter((g) => g.copies.length > 1);
+          queryClient.setQueryData<DuplicateScanResult>(["duplicatesScan", scanRoot], {
+            total_duplicate_files: nextGroups.reduce((s, g) => s + g.copies.length - 1, 0),
+            reclaimable_bytes: nextGroups.reduce((s, g) => s + (g.reclaimable_bytes ?? 0), 0),
+            groups: nextGroups,
+          });
+          const removed = selectedPaths.length;
+          setSelectedPaths([]);
+          return removed;
+        }
+
+        const filesToClean = groups.flatMap((g) =>
+          g.copies
+            .filter((c) => selectedPaths.includes(c.path))
+            .map((c) => ({
+              path: c.path,
+              size_bytes: g.size_bytes,
+              modified_unix: c.modified_unix,
+              category_id: "duplicates",
+            })),
+        );
+        const report = await commands.executeClean(
+          {
+            files: filesToClean,
+            mode: "quarantine",
+            dry_run: false,
+            retention_days: 7,
+          },
+          protectedPaths,
+        );
         const nextGroups = groups
           .map((g) => ({
             ...g,
@@ -194,36 +226,12 @@ export function useDuplicateFinder() {
           reclaimable_bytes: nextGroups.reduce((s, g) => s + (g.reclaimable_bytes ?? 0), 0),
           groups: nextGroups,
         });
-        const removed = selectedPaths.length;
         setSelectedPaths([]);
-        return removed;
-      }
-
-      const filesToClean = groups.flatMap((g) =>
-        g.copies
-          .filter((c) => selectedPaths.includes(c.path))
-          .map((c) => ({
-            path: c.path,
-            size_bytes: g.size_bytes,
-            modified_unix: c.modified_unix,
-            category_id: "duplicates",
-          })),
-      );
-      const report = await commands.executeClean(
-        {
-          files: filesToClean,
-          mode: "quarantine",
-          dry_run: false,
-          retention_days: 7,
-        },
-        protectedPaths,
-      );
-      await queryClient.invalidateQueries({ queryKey: ["duplicatesScan", scanRoot] });
-      return report.processed_count ?? 0;
-    } finally {
-      setIsCleaning(false);
-    }
-  }, [groups, protectedPaths, queryClient, scanRoot, selectedPaths]);
+        return report.processed_count ?? 0;
+      },
+    );
+    return res ?? 0;
+  }, [groups, protectedPaths, queryClient, runExclusiveOperation, scanRoot, selectedPaths]);
 
   return {
     scan: scanQuery.data,
@@ -231,9 +239,11 @@ export function useDuplicateFinder() {
     selectedPaths,
     selectedBytes,
     stage,
-    isLoading: scanQuery.isLoading,
-    isScanning,
-    isCleaning,
+    isLoading: false,
+    isScanning: activeOperation?.id === "duplicates_scan",
+    isCleaning: activeOperation?.id === "duplicates_clean",
+    scanProgress,
+    cleanProgress,
     toggleCopy,
     autoSelect,
     rescan,

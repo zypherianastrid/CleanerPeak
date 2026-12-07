@@ -13,6 +13,7 @@ import {
   Grid,
   IconButton,
   Modal,
+  OperationProgressBanner,
   ProgressBar,
   Select,
   Stack,
@@ -23,6 +24,7 @@ import {
   toast,
 } from "@/components/ui";
 import { useDiskTools } from "@/hooks/useDiskTools";
+import { formatOperationStats } from "@/hooks/useOperationProgress";
 import type { ShredMethod } from "@/lib/bindings";
 import { formatBytes } from "@/lib/format";
 
@@ -38,6 +40,8 @@ export function DiskAnalyzerPage() {
     largeFiles,
     emptyItems,
     isScanning,
+    isMutating,
+    progress,
     selectDrive,
     drillDown,
     navigateBreadcrumb,
@@ -124,6 +128,26 @@ export function DiskAnalyzerPage() {
           </Button>
         </Stack>
       </Stack>
+
+      <OperationProgressBanner
+        visible={isScanning || isMutating}
+        title={
+          isMutating
+            ? progress?.operation === "shred"
+              ? "Shredding files"
+              : progress?.operation === "wipe"
+                ? "Wiping free space"
+                : "Deleting selected items"
+            : progress?.operation === "disk_large_old"
+              ? "Scanning large & old files"
+              : progress?.operation === "disk_empty"
+                ? "Scanning empty folders & broken shortcuts"
+                : t("disk.rescan")
+        }
+        detailPath={progress?.current_path || selectedDrive}
+        statsText={formatOperationStats(progress)}
+        percent={progress?.progress_percent}
+      />
 
       <Tabs
         value={tab}

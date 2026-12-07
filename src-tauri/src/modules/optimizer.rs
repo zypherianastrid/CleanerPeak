@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 use walkdir::WalkDir;
@@ -7,10 +8,10 @@ use walkdir::WalkDir;
 use crate::error::AppError;
 use crate::models::cleaner::{CleanMode, CleanRequest, ScannedFileItem};
 use crate::models::optimizer::{
-    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry,
-    InstalledApp, OutdatedApp, ProcessEntry, ProcessOverview, RamOptimizeResult,
-    ScheduledTaskEntry, StartupEntry, StartupImpact, StartupOverview, StartupSource,
-    SystemServiceEntry,
+    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, BulkUninstallItemResult,
+    BulkUninstallReport, BulkUninstallTarget, ContextMenuEntry, InstalledApp,
+    OutdatedApp, ProcessEntry, ProcessOverview, RamOptimizeResult, ScheduledTaskEntry,
+    StartupEntry, StartupImpact, StartupOverview, StartupSource, SystemServiceEntry,
 };
 use crate::modules::quarantine::QuarantineStore;
 use crate::modules::safety::SafetyGuard;
@@ -769,6 +770,75 @@ pub fn parse_uninstall_command(raw: &str) -> Option<(String, Vec<String>)> {
     Some((exe, args))
 }
 
+pub fn prepare_silent_args(exe: &str, args: &mut Vec<String>, silent: bool) {
+    if !silent {
+        return;
+    }
+    let exe_lower = Path::new(exe)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(exe)
+        .to_ascii_lowercase();
+
+    if exe_lower == "msiexec.exe" || exe_lower == "msiexec" {
+        let has_q = args
+            .iter()
+            .any(|a| a.to_ascii_lowercase().starts_with("/q") || a.to_ascii_lowercase().starts_with("-q"));
+        if !has_q {
+            args.push("/qn".to_string());
+        }
+        let has_norestart = args
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("/norestart") || a.eq_ignore_ascii_case("-norestart"));
+        if !has_norestart {
+            args.push("/norestart".to_string());
+        }
+    } else if exe_lower.starts_with("unins") && exe_lower.ends_with(".exe") {
+        let has_silent = args.iter().any(|a| {
+            let l = a.to_ascii_lowercase();
+            l == "/silent" || l == "/verysilent" || l == "-silent"
+        });
+        if !has_silent {
+            args.push("/VERYSILENT".to_string());
+            args.push("/SUPPRESSMSGBOXES".to_string());
+            args.push("/NORESTART".to_string());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_command_with_timeout(
+    exe: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<std::process::ExitStatus, AppError> {
+    let mut child = Command::new(exe)
+        .args(args)
+        .spawn()
+        .map_err(|e| AppError::Io(format!("Failed to launch uninstaller: {e}")))?;
+
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(AppError::Io(format!(
+                        "Uninstaller timed out after {}s: {exe}",
+                        timeout.as_secs()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => {
+                return Err(AppError::Io(format!("Failed waiting for uninstaller: {e}")));
+            }
+        }
+    }
+}
+
 pub fn run_app_uninstaller_sync(
     uninstall_string: &str,
     quiet_uninstall_string: &str,
@@ -779,12 +849,15 @@ pub fn run_app_uninstaller_sync(
     } else {
         uninstall_string
     };
-    let (exe, args) = parse_uninstall_command(chosen).ok_or_else(|| {
+    let (exe, mut args) = parse_uninstall_command(chosen).ok_or_else(|| {
         AppError::Config("Uninstall command is missing, malformed, or blocked".to_string())
     })?;
 
+    prepare_silent_args(&exe, &mut args, silent);
+
     #[cfg(target_os = "windows")]
     {
+        const ERROR_INSTALL_ALREADY_RUNNING: i32 = 1618;
         let is_msi = exe.to_ascii_lowercase().ends_with("msiexec.exe")
             || exe.eq_ignore_ascii_case("msiexec");
         if !is_msi && !Path::new(&exe).exists() {
@@ -792,18 +865,26 @@ pub fn run_app_uninstaller_sync(
                 "Uninstaller executable not found: {exe}"
             )));
         }
-        let status = std::process::Command::new(&exe)
-            .args(&args)
-            .status()
-            .map_err(|e| AppError::Io(format!("Failed to launch uninstaller: {e}")))?;
-        if status.success() {
-            Ok(format!("Uninstaller finished cleanly: {exe}"))
-        } else {
-            Err(AppError::Io(format!(
-                "Uninstaller exited with code {}",
-                status.code().unwrap_or(-1)
-            )))
+
+        // Retry if another Windows Installer (MSI) transaction is currently active (exit code 1618).
+        let mut last_code = -1;
+        for attempt in 0..10 {
+            let status = run_command_with_timeout(&exe, &args, Duration::from_secs(90))?;
+            if status.success() {
+                return Ok(format!("Uninstaller finished cleanly: {exe}"));
+            }
+            let code = status.code().unwrap_or(-1);
+            last_code = code;
+            if code == ERROR_INSTALL_ALREADY_RUNNING && attempt < 9 {
+                std::thread::sleep(Duration::from_millis(1500));
+                continue;
+            }
+            break;
         }
+
+        Err(AppError::Io(format!(
+            "Uninstaller exited with code {last_code}"
+        )))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -812,6 +893,84 @@ pub fn run_app_uninstaller_sync(
         Err(AppError::UnsupportedPlatform(
             "App uninstall is only supported on Windows".to_string(),
         ))
+    }
+}
+
+pub fn bulk_uninstall_apps_with_progress<F>(
+    targets: &[BulkUninstallTarget],
+    silent: bool,
+    clean_leftovers: bool,
+    exclusions: &[String],
+    on_progress: F,
+) -> BulkUninstallReport
+where
+    F: Fn(&str, u32, u32, u32) + Send + Sync,
+{
+    let total = targets.len() as u32;
+    let mut succeeded = 0u32;
+    let mut failed = 0u32;
+    let mut leftovers_cleaned = 0u32;
+    let mut results = Vec::with_capacity(targets.len());
+
+    for (idx, app) in targets.iter().enumerate() {
+        let step_num = (idx + 1) as u32;
+        on_progress(
+            &format!("Uninstalling {}...", app.name),
+            idx as u32,
+            total,
+            leftovers_cleaned,
+        );
+
+        let (success, message) = match run_app_uninstaller_sync(
+            &app.uninstall_string,
+            &app.quiet_uninstall_string,
+            silent,
+        ) {
+            Ok(msg) => {
+                succeeded += 1;
+                (true, msg)
+            }
+            Err(err) => {
+                failed += 1;
+                (false, err.to_string())
+            }
+        };
+
+        let mut app_leftovers = 0u32;
+        if clean_leftovers {
+            on_progress(
+                &format!("Cleaning leftovers for {}...", app.name),
+                step_num,
+                total,
+                leftovers_cleaned,
+            );
+            if let Ok(summary) = scan_app_leftovers_sync(&app.name, &app.install_location, exclusions)
+            {
+                if !summary.paths.is_empty() {
+                    if let Ok(cleaned) = clean_leftover_paths_sync(&summary.paths, exclusions) {
+                        app_leftovers = cleaned;
+                        leftovers_cleaned = leftovers_cleaned.saturating_add(cleaned);
+                    }
+                }
+            }
+        } else {
+            on_progress(&app.name, step_num, total, leftovers_cleaned);
+        }
+
+        results.push(BulkUninstallItemResult {
+            id: app.id.clone(),
+            name: app.name.clone(),
+            success,
+            message,
+            leftovers_cleaned: app_leftovers,
+        });
+    }
+
+    BulkUninstallReport {
+        succeeded,
+        failed,
+        leftovers_cleaned,
+        results,
     }
 }
 
@@ -1010,6 +1169,27 @@ pub fn list_context_menu_items_sync() -> Result<Vec<ContextMenuEntry>, AppError>
     Ok(Vec::new())
 }
 
+// Driver scanning and online updating live in `crate::modules::driver_updater`.
+
+#[cfg(target_os = "windows")]
+pub fn open_driver_update_settings_sync() -> Result<(), AppError> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new("cmd")
+        .args(["/C", "start", "", "ms-settings:windowsupdate-optionalupdates"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| AppError::Io(format!("Failed to open Windows Update settings: {e}")))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn open_driver_update_settings_sync() -> Result<(), AppError> {
+    Err(AppError::UnsupportedPlatform(
+        "Driver update settings is only supported on Windows".to_string(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1060,6 +1240,20 @@ mod tests {
         assert!(is_protected_service("WinDefend"));
         assert!(is_protected_service("EventLog"));
         assert!(!is_protected_service("Spooler"));
+    }
+
+    #[test]
+    fn prepare_silent_args_injects_msi_and_inno_flags_without_duplicates() {
+        let mut msi_args = vec!["/X{1234}".to_string()];
+        super::prepare_silent_args("msiexec.exe", &mut msi_args, true);
+        assert_eq!(msi_args, vec!["/X{1234}", "/qn", "/norestart"]);
+        super::prepare_silent_args("msiexec.exe", &mut msi_args, true);
+        assert_eq!(msi_args, vec!["/X{1234}", "/qn", "/norestart"]);
+
+        let mut inno_args = Vec::new();
+        super::prepare_silent_args(r"C:\Program Files\App\unins000.exe", &mut inno_args, true);
+        assert!(inno_args.contains(&"/VERYSILENT".to_string()));
+        assert!(inno_args.contains(&"/NORESTART".to_string()));
     }
 
     #[test]

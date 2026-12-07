@@ -1,12 +1,15 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use rayon::prelude::*;
 
 use crate::error::AppError;
 use crate::models::disk::{ShredMethod, ShredReport, WipeFreeSpaceReport};
 use crate::modules::safety::SafetyGuard;
 
-const WIPE_BUF_SIZE: usize = 64 * 1024;
+const WIPE_BUF_SIZE: usize = 256 * 1024;
 
 fn fill_pattern(buf: &mut [u8], pass_byte: Option<u8>, seed: &mut u64) {
     match pass_byte {
@@ -51,8 +54,8 @@ fn shred_single_file(path: &Path, method: ShredMethod) -> Result<u64, AppError> 
                 remaining -= chunk as u64;
             }
             file.flush()?;
-            file.sync_all()?;
         }
+        file.sync_all()?;
     }
 
     // Rename to random obfuscated name before unlinking
@@ -73,39 +76,60 @@ pub fn shred_files_sync(
     method: ShredMethod,
     exclusions: &[String],
 ) -> Result<ShredReport, AppError> {
-    let guard = SafetyGuard::new(exclusions);
-    let mut shredded_count = 0u32;
-    let mut skipped_protected = 0u32;
-    let mut failed_count = 0u32;
-    let mut shredded_bytes = 0u64;
+    shred_files_with_progress(paths, method, exclusions, |_, _, _| {})
+}
 
-    for raw in paths {
+pub fn shred_files_with_progress<F>(
+    paths: &[String],
+    method: ShredMethod,
+    exclusions: &[String],
+    on_progress: F,
+) -> Result<ShredReport, AppError>
+where
+    F: Fn(&str, u32, u64) + Send + Sync,
+{
+    let guard = SafetyGuard::new(exclusions);
+    let shredded_count = AtomicU32::new(0);
+    let skipped_protected = AtomicU32::new(0);
+    let failed_count = AtomicU32::new(0);
+    let shredded_bytes = AtomicU64::new(0);
+    let done_count = AtomicU32::new(0);
+
+    paths.par_iter().for_each(|raw| {
         let path = Path::new(raw);
-        if guard.is_protected(path) {
-            skipped_protected += 1;
-            continue;
+        if guard.is_user_excluded(path) {
+            skipped_protected.fetch_add(1, Ordering::Relaxed);
+            let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+            on_progress(raw, done, shredded_bytes.load(Ordering::Relaxed));
+            return;
         }
         if !path.is_file() {
-            failed_count += 1;
-            continue;
+            failed_count.fetch_add(1, Ordering::Relaxed);
+            let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+            on_progress(raw, done, shredded_bytes.load(Ordering::Relaxed));
+            return;
         }
         match shred_single_file(path, method) {
             Ok(sz) => {
-                shredded_count += 1;
-                shredded_bytes = shredded_bytes.saturating_add(sz);
+                shredded_count.fetch_add(1, Ordering::Relaxed);
+                let total_b = shredded_bytes.fetch_add(sz, Ordering::Relaxed) + sz;
+                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                on_progress(raw, done, total_b);
             }
             Err(err) => {
                 tracing::warn!(error = %err, path = %raw, "File shred failed");
-                failed_count += 1;
+                failed_count.fetch_add(1, Ordering::Relaxed);
+                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                on_progress(raw, done, shredded_bytes.load(Ordering::Relaxed));
             }
         }
-    }
+    });
 
     Ok(ShredReport {
-        shredded_count,
-        skipped_protected,
-        failed_count,
-        shredded_bytes,
+        shredded_count: shredded_count.load(Ordering::Relaxed),
+        skipped_protected: skipped_protected.load(Ordering::Relaxed),
+        failed_count: failed_count.load(Ordering::Relaxed),
+        shredded_bytes: shredded_bytes.load(Ordering::Relaxed),
     })
 }
 

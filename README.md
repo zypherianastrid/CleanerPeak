@@ -2,10 +2,16 @@
   <img src="src-tauri/icons/128x128.png" alt="CleanerPeak App Icon" width="112" height="112" />
   <h1>CleanerPeak</h1>
   <p>
-    <strong>Modern Windows System Cleaner, File &amp; Folder Size Analyzer, App Manager, and Live Performance Optimizer</strong>
+    <a href="https://github.com/zypherianastrid/CleanerPeak/releases/latest">
+      <img src="https://img.shields.io/badge/Version-v0.2.0-2DD4A7?style=for-the-badge" alt="Version v0.2.0" />
+    </a>
+    <img src="https://img.shields.io/badge/Platform-Windows_10_%2F_11_(x64)-0078D4?style=for-the-badge" alt="Windows 10/11 x64" />
   </p>
   <p>
-    Built with Tauri 2, Rust, React, and TypeScript — featuring safety-first 7-day Quarantine, native Windows app icon extraction, and automatic Windows wallpaper accent theming.
+    <strong>Modern Windows System Cleaner, Disk &amp; Folder Size Analyzer, Online Driver Updater, App Manager, and Live Performance Optimizer</strong>
+  </p>
+  <p>
+    Built with Tauri 2, Rust, React, and TypeScript — featuring safety-first 7-day Quarantine, SDIO + Windows Update Driver Updater, native Windows app icon extraction, and automatic Windows wallpaper accent theming.
   </p>
 </div>
 
@@ -13,10 +19,10 @@
 
 ## Highlights & Features
 
-- **Health Check Dashboard** — Unified system score across junk leftovers, browser traces, startup impact, and RAM pressure with actionable recommendations.
-- **Junk Cleaner & 7-Day Quarantine** — Parallel `walkdir` + `rayon` scanning across Windows Temp, Shader/Thumbnail caches, Update leftovers, Crash dumps, and custom TOML/JSON rules, complete with **Dry-run** mode and one-click restore from Quarantine.
+- **Unified System Cleaning & Health Check** — Combined Health Check score and Junk Cleaner workflow with parallel `walkdir` + `rayon` scanning across Windows Temp, Shader/Thumbnail caches, Update leftovers, Crash dumps, and custom TOML/JSON rules, complete with **Dry-run** mode, live `OperationProgressBanner` (pause/resume/cancel), and 7-day Quarantine restore.
+- **Online Driver Updater (SDIO + Windows Update)** — Enumerates local hardware IDs and checks for driver updates online using lightweight Snappy Driver Installer Origin (SDIO) indexes (~10–15 MB) with automatic Windows Update Agent (`Type='Driver'`) fallback, version comparison, download size preview, and one-click or batch driver installation.
 - **Privacy & Registry Cleaner** — Clears browser caches, cookies (with domain whitelist), history, and sessions while warning about running browsers; scans invalid registry entries with automatic `.reg` backup before applying fixes.
-- **Disk Analyzer & File/Folder Size** — Interactive D3 treemap for drives alongside a dedicated **File & Folder Size** explorer featuring parallel directory sizing, file-type breakdown (`Video`, `Images`, `Archives`, `Documents`, `Audio`, `Apps & Code`), breadcrumb drill-down, Explorer launch, Recycle Bin / DoD 3-Pass Shredder, and CSV/JSON export.
+- **Disk Optimizer & File/Folder Size Explorer** — Interactive D3 treemap for drives, parallel **File & Folder Size** explorer with file-type breakdown (`Video`, `Images`, `Archives`, `Documents`, `Audio`, `Apps & Code`), **Large & Old Files** finder, **Empty Folders** cleaner, Recycle Bin / **DoD 3-Pass Shredder**, **Free Space Wipe**, and CSV/JSON export.
 - **Duplicate Finder** — Staged detection (file size → partial hash → full `BLAKE3` hash) with recommended keep targets and safe quarantine cleanup.
 - **App Manager & Winget Updater** — Reads Windows HKLM (64-bit/32-bit) & HKCU installed software, extracts **native Windows EXE/ICO application icons** via Win32 Shell/GDI, offers pin/protect guards, an **App Inspector Drawer** (install path, uninstall command, registry key, leftover scan/clean), CSV/JSON inventory export, and batch `winget` upgrades.
 - **Startup Manager & Live System Monitor** — Manages Registry Run items, startup folder entries, Windows Services, Scheduled Tasks, CPU/RAM/Disk/Network sparklines, GPU & SMART drive status, Power Plan switching, Gaming Mode, and a floating **Mini Widget**.

@@ -4,25 +4,27 @@ import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
   Copy,
-  FolderKanban,
+  Cpu,
+  Database,
+  HardDrive,
   Languages,
   Monitor,
   Package,
   Palette,
-  PieChart,
   Settings,
   Shield,
   Sparkles,
   SunMoon,
-  Trash2,
   Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import {
   Box,
+  Button,
   CommandPalette,
   ErrorBoundary,
+  Modal,
   PageTransition,
   Sidebar,
   Skeleton,
@@ -32,19 +34,17 @@ import {
   type CommandItemEntry,
   type SidebarNavItem,
 } from "@/components/ui";
-import { HealthCheckPage } from "@/features/health/HealthCheckPage";
+import { events } from "@/lib/bindings";
+import { SystemCleaningPage } from "@/features/cleaning/SystemCleaningPage";
 
-const DiskAnalyzerPage = lazy(() =>
-  import("@/features/disk/DiskAnalyzerPage").then((m) => ({ default: m.DiskAnalyzerPage })),
+const DiskOptimizePage = lazy(() =>
+  import("@/features/disk/DiskOptimizePage").then((m) => ({ default: m.DiskOptimizePage })),
 );
-const FolderSizePage = lazy(() =>
-  import("@/features/foldersize/FolderSizePage").then((m) => ({ default: m.FolderSizePage })),
+const DriverUpdaterPage = lazy(() =>
+  import("@/features/drivers/DriverUpdaterPage").then((m) => ({ default: m.DriverUpdaterPage })),
 );
 const DuplicatesPage = lazy(() =>
   import("@/features/duplicates/DuplicatesPage").then((m) => ({ default: m.DuplicatesPage })),
-);
-const JunkCleanerPage = lazy(() =>
-  import("@/features/junk/JunkCleanerPage").then((m) => ({ default: m.JunkCleanerPage })),
 );
 const MiniWidgetPage = lazy(() =>
   import("@/features/widget/MiniWidgetPage").then((m) => ({ default: m.MiniWidgetPage })),
@@ -133,16 +133,10 @@ function AppShell() {
   const navItems = useMemo<SidebarNavItem[]>(
     () => [
       {
-        id: "health",
-        label: t("nav.healthCheck"),
+        id: "system-cleaning",
+        label: "System Cleaning",
         path: "/",
-        icon: <Activity className="h-[18px] w-[18px]" aria-hidden="true" />,
-      },
-      {
-        id: "junk",
-        label: t("nav.junkCleaner"),
-        path: "/junk",
-        icon: <Trash2 className="h-[18px] w-[18px]" aria-hidden="true" />,
+        icon: <Sparkles className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
         id: "privacy",
@@ -151,22 +145,28 @@ function AppShell() {
         icon: <Shield className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
-        id: "disk",
-        label: t("nav.diskAnalyzer"),
-        path: "/disk",
-        icon: <PieChart className="h-[18px] w-[18px]" aria-hidden="true" />,
+        id: "registry",
+        label: "Registry Cleaner",
+        path: "/registry",
+        icon: <Database className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
-        id: "folder-size",
-        label: t("nav.folderSize"),
-        path: "/folder-size",
-        icon: <FolderKanban className="h-[18px] w-[18px]" aria-hidden="true" />,
+        id: "disk-optimize",
+        label: "Disk Optimize",
+        path: "/disk",
+        icon: <HardDrive className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
         id: "duplicates",
         label: t("nav.duplicates"),
         path: "/duplicates",
         icon: <Copy className="h-[18px] w-[18px]" aria-hidden="true" />,
+      },
+      {
+        id: "drivers",
+        label: "Driver Updater",
+        path: "/drivers",
+        icon: <Cpu className="h-[18px] w-[18px]" aria-hidden="true" />,
       },
       {
         id: "startup",
@@ -237,11 +237,11 @@ function AppShell() {
       },
       {
         id: "nav-folder-size",
-        label: t("commandPalette.folderSize"),
+        label: "Disk Optimize",
         group: t("commandPalette.navigation"),
-        icon: <FolderKanban className="h-[18px] w-[18px]" aria-hidden="true" />,
-        keywords: ["folder", "size", "directory", "storage", "files"],
-        onSelect: () => navigate("/folder-size"),
+        icon: <HardDrive className="h-[18px] w-[18px]" aria-hidden="true" />,
+        keywords: ["folder", "size", "directory", "storage", "files", "disk"],
+        onSelect: () => navigate("/disk"),
       },
       {
         id: "nav-showcase",
@@ -304,6 +304,42 @@ function AppShell() {
     toggleSidebar,
   ]);
 
+  const conflictWarning = useAppStore((s) => s.conflictWarning);
+  const dismissConflictWarning = useAppStore((s) => s.dismissConflictWarning);
+  const setOpProgress = useAppStore((s) => s.setOpProgress);
+  const setScanProgress = useAppStore((s) => s.setScanProgress);
+  const setCleanProgress = useAppStore((s) => s.setCleanProgress);
+  const setDupProgress = useAppStore((s) => s.setDupProgress);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    const unlisteners: Array<() => void> = [];
+    void events.operationProgressEvent
+      .listen((ev) => {
+        setOpProgress(ev.payload.phase === "completed" ? null : ev.payload);
+      })
+      .then((fn) => unlisteners.push(fn));
+    void events.scanProgressEvent
+      .listen((ev) => {
+        setScanProgress(ev.payload.phase === "completed" ? null : ev.payload);
+      })
+      .then((fn) => unlisteners.push(fn));
+    void events.cleanProgressEvent
+      .listen((ev) => {
+        setCleanProgress(ev.payload.phase === "completed" ? null : ev.payload);
+      })
+      .then((fn) => unlisteners.push(fn));
+    void events.duplicateScanProgressEvent
+      .listen((ev) => {
+        setDupProgress(ev.payload.stage === "completed" ? null : ev.payload);
+      })
+      .then((fn) => unlisteners.push(fn));
+
+    return () => {
+      for (const unlisten of unlisteners) unlisten();
+    };
+  }, [setCleanProgress, setDupProgress, setOpProgress, setScanProgress]);
+
   if (location.pathname === "/widget") {
     return (
       <Suspense fallback={<Skeleton className="h-full w-full" />}>
@@ -326,7 +362,15 @@ function AppShell() {
       <Box className="flex min-h-0 flex-1">
         <Sidebar
           items={navItems}
-          activePath={location.pathname === "/uninstaller" ? "/apps" : location.pathname}
+          activePath={
+            location.pathname === "/uninstaller"
+              ? "/apps"
+              : location.pathname === "/junk"
+                ? "/"
+                : location.pathname === "/folder-size"
+                  ? "/disk"
+                  : location.pathname
+          }
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
           onNavigate={(path) => navigate(path)}
@@ -338,13 +382,14 @@ function AppShell() {
           <ErrorBoundary onReset={() => navigate("/")}>
             <Suspense fallback={<Skeleton className="h-72 w-full rounded-[16px]" />}>
               <Routes location={location}>
-                <Route path="/" element={<HealthCheckPage />} />
-                <Route path="/junk" element={<JunkCleanerPage />} />
+                <Route path="/" element={<SystemCleaningPage />} />
+                <Route path="/junk" element={<SystemCleaningPage />} />
                 <Route path="/privacy" element={<PrivacyPage />} />
                 <Route path="/registry" element={<RegistryPage />} />
-                <Route path="/disk" element={<DiskAnalyzerPage />} />
-                <Route path="/folder-size" element={<FolderSizePage />} />
+                <Route path="/disk" element={<DiskOptimizePage />} />
+                <Route path="/folder-size" element={<DiskOptimizePage />} />
                 <Route path="/duplicates" element={<DuplicatesPage />} />
+                <Route path="/drivers" element={<DriverUpdaterPage />} />
                 <Route path="/startup" element={<StartupPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/apps" element={<UninstallerPage />} />
@@ -366,6 +411,38 @@ function AppShell() {
         emptyText={t("commandPalette.empty")}
         items={commandItems}
       />
+
+      <Modal
+        open={conflictWarning !== null}
+        onOpenChange={(open) => {
+          if (!open) dismissConflictWarning();
+        }}
+        title="Operation already running"
+        description={
+          conflictWarning
+            ? `"${conflictWarning.label}" is currently running in the background. Please wait until it finishes before starting another scan or clean.`
+            : ""
+        }
+        footer={
+          <>
+            {conflictWarning && conflictWarning.route !== location.pathname && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const target = conflictWarning.route;
+                  dismissConflictWarning();
+                  navigate(target);
+                }}
+              >
+                Go to active tab
+              </Button>
+            )}
+            <Button onClick={dismissConflictWarning}>OK</Button>
+          </>
+        }
+      >
+        <Box />
+      </Modal>
     </Box>
   );
 }

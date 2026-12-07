@@ -27,6 +27,7 @@ import {
   Grid,
   IconButton,
   Modal,
+  OperationProgressBanner,
   Select,
   Stack,
   Switch,
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui";
 import { triggerTextDownload } from "@/hooks/useFolderSize";
 import { useUninstallerAndUpdater } from "@/hooks/useOptimizer";
+import { formatOperationStats } from "@/hooks/useOperationProgress";
 import type { AppLeftoverSummary, InstalledApp } from "@/lib/bindings";
 import { formatAppError, formatBytes } from "@/lib/format";
 
@@ -53,6 +55,7 @@ export function AppManagerPage() {
     selectedIds,
     pinnedIds,
     isWorking,
+    bulkProgress,
     toggleApp,
     selectAllFiltered,
     clearSelection,
@@ -182,7 +185,19 @@ export function AppManagerPage() {
     setConfirmOpen(false);
     try {
       const res = await uninstallSelected(silentUninstall);
-      toast.success(`Removed ${res.removedApps} app(s) and ${res.cleanedLeftovers} leftover items`);
+      if (res.failedApps > 0) {
+        const failedNames = res.results
+          .filter((r) => !r.success)
+          .map((r) => `${r.name}: ${r.message}`)
+          .slice(0, 2)
+          .join("; ");
+        toast.warning(
+          `Removed ${res.removedApps} app(s), ${res.failedApps} failed · ${res.cleanedLeftovers} leftovers cleaned`,
+          { description: failedNames || undefined },
+        );
+      } else {
+        toast.success(`Removed ${res.removedApps} app(s) and ${res.cleanedLeftovers} leftover items`);
+      }
     } catch (err) {
       toast.error(formatAppError(err));
     }
@@ -276,6 +291,14 @@ export function AppManagerPage() {
           </Button>
         </Stack>
       </Stack>
+
+      <OperationProgressBanner
+        visible={isWorking}
+        title={t("uninstaller.uninstallBtn")}
+        detailPath={bulkProgress?.current_path || "Running sequential uninstaller queue..."}
+        statsText={formatOperationStats(bulkProgress)}
+        percent={bulkProgress?.progress_percent}
+      />
 
       {/* Summary KPI Cards */}
       <Grid cols={2} gap="md" className="xl:grid-cols-4">
@@ -708,6 +731,14 @@ export function AppManagerPage() {
                   {t("uninstaller.scanLeftovers")}
                 </Button>
               </Stack>
+
+              {isScanningLeftovers && (
+                <OperationProgressBanner
+                  visible
+                  title={t("uninstaller.scanLeftovers")}
+                  detailPath={`Scanning AppData & registry leftovers for ${inspectedApp.name}`}
+                />
+              )}
 
               {leftoverPreview && (
                 <Card padding="sm">

@@ -1,13 +1,21 @@
+use tauri::AppHandle;
+use tauri_specta::Event;
+
 use crate::error::AppError;
+use crate::models::disk::OperationProgressEvent;
 use crate::models::optimizer::{
-    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, ContextMenuEntry,
-    InstalledApp, OutdatedApp, ProcessOverview, RamOptimizeResult, ScheduledTaskEntry,
-    StartupOverview, SystemServiceEntry,
+    AppIconEntry, AppIconRequest, AppLeftoverSummary, BatchUpgradeItem, BulkUninstallReport,
+    BulkUninstallTarget, ContextMenuEntry, DriverEntry, DriverInstallReport, DriverSourcesOverview,
+    DriverUpdateTarget, InstalledApp, OutdatedApp, ProcessOverview, RamOptimizeResult,
+    ScheduledTaskEntry, StartupOverview, SystemServiceEntry,
 };
+use crate::modules::driver_sources::build_driver_sources_overview;
+use crate::modules::driver_updater::{install_driver_updates_sync, scan_drivers_online_sync};
 use crate::modules::optimizer::{
-    check_software_updates_sync, clean_leftover_paths_sync, list_context_menu_items_sync,
-    list_installed_apps_sync, list_processes_sync, list_scheduled_tasks_sync, list_services_sync,
-    list_startup_entries_sync, optimize_ram_sync, resolve_app_icons_sync,
+    bulk_uninstall_apps_with_progress, check_software_updates_sync, clean_leftover_paths_sync,
+    list_context_menu_items_sync, list_installed_apps_sync, list_processes_sync,
+    list_scheduled_tasks_sync, list_services_sync, list_startup_entries_sync,
+    open_driver_update_settings_sync, optimize_ram_sync, resolve_app_icons_sync,
     run_app_uninstaller_sync, scan_app_leftovers_sync, set_service_start_mode_sync,
     terminate_process_sync, toggle_startup_entry_sync, upgrade_all_software_sync,
     upgrade_software_sync,
@@ -118,6 +126,72 @@ pub async fn run_app_uninstaller(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn bulk_uninstall_apps(
+    app: AppHandle,
+    targets: Vec<BulkUninstallTarget>,
+    silent: bool,
+    clean_leftovers: bool,
+    exclusions: Vec<String>,
+) -> Result<BulkUninstallReport, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let total = targets.len() as u64;
+        let _ = OperationProgressEvent {
+            operation: "bulk_uninstall".to_string(),
+            phase: "running".to_string(),
+            current_path: targets
+                .first()
+                .map(|t| format!("Uninstalling {}...", t.name))
+                .unwrap_or_default(),
+            processed: 0,
+            total,
+            bytes_processed: 0,
+            progress_percent: 0.0,
+        }
+        .emit(&app);
+
+        let report = bulk_uninstall_apps_with_progress(
+            &targets,
+            silent,
+            clean_leftovers,
+            &exclusions,
+            |label, done, tot, _leftovers| {
+                let pct = if tot > 0 {
+                    (f64::from(done) / f64::from(tot)) * 100.0
+                } else {
+                    100.0
+                };
+                let _ = OperationProgressEvent {
+                    operation: "bulk_uninstall".to_string(),
+                    phase: "running".to_string(),
+                    current_path: label.to_string(),
+                    processed: u64::from(done),
+                    total: u64::from(tot),
+                    bytes_processed: 0,
+                    progress_percent: pct,
+                }
+                .emit(&app);
+            },
+        );
+
+        let _ = OperationProgressEvent {
+            operation: "bulk_uninstall".to_string(),
+            phase: "completed".to_string(),
+            current_path: String::new(),
+            processed: total,
+            total,
+            bytes_processed: 0,
+            progress_percent: 100.0,
+        }
+        .emit(&app);
+
+        report
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Bulk uninstaller panicked: {e}")))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn upgrade_all_software(package_ids: Vec<String>) -> Result<Vec<BatchUpgradeItem>, AppError> {
     tokio::task::spawn_blocking(move || upgrade_all_software_sync(&package_ids))
         .await
@@ -162,4 +236,39 @@ pub async fn list_context_menu_items() -> Result<Vec<ContextMenuEntry>, AppError
     tokio::task::spawn_blocking(list_context_menu_items_sync)
         .await
         .map_err(|e| AppError::Internal(format!("Context menu list panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn scan_drivers(app: AppHandle) -> Result<Vec<DriverEntry>, AppError> {
+    tokio::task::spawn_blocking(move || scan_drivers_online_sync(&app))
+        .await
+        .map_err(|e| AppError::Internal(format!("Driver scan panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn install_driver_updates(
+    app: AppHandle,
+    targets: Vec<DriverUpdateTarget>,
+) -> Result<DriverInstallReport, AppError> {
+    tokio::task::spawn_blocking(move || install_driver_updates_sync(&app, targets))
+        .await
+        .map_err(|e| AppError::Internal(format!("Driver install panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_driver_update_settings() -> Result<(), AppError> {
+    tokio::task::spawn_blocking(open_driver_update_settings_sync)
+        .await
+        .map_err(|e| AppError::Internal(format!("Driver update launch panicked: {e}")))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_driver_sources() -> Result<DriverSourcesOverview, AppError> {
+    tokio::task::spawn_blocking(|| Ok(build_driver_sources_overview()))
+        .await
+        .map_err(|e| AppError::Internal(format!("Driver sources lookup panicked: {e}")))?
 }

@@ -182,3 +182,24 @@ pub struct CommonFolderPreset {
     pub label: String,
     pub path: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct OperationProgressEvent {
+    pub operation: String,
+    pub phase: String,
+    pub current_path: String,
+    #[specta(type = f64)]
+    pub processed: u64,
+    #[specta(type = f64)]
+    pub total: u64,
+    #[specta(type = f64)]
+    pub bytes_processed: u64,
+    pub progress_percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct DiskOptimizeReport {
+    pub analysis: DiskAnalysisResult,
+    pub folder: FolderSizeReport,
+    pub from_cache: bool,
+}

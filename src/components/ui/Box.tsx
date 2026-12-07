@@ -1,14 +1,17 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 export interface BoxProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
 }
 
-export function Box({ className, children, ...props }: BoxProps) {
+export const Box = forwardRef<HTMLDivElement, BoxProps>(function Box(
+  { className, children, ...props },
+  ref,
+) {
   return (
-    <div className={cn(className)} {...props}>
+    <div ref={ref} className={cn(className)} {...props}>
       {children}
     </div>
   );
-}
+});

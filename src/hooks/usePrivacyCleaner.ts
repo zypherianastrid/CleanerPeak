@@ -149,8 +149,6 @@ export function usePrivacyCleaner() {
   const [cleanHistory, setCleanHistory] = useState(true);
   const [cleanSessions, setCleanSessions] = useState(false);
   const [cleanAutofill, setCleanAutofill] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
-  const [isCleaning, setIsCleaning] = useState(false);
 
   const runningBrowsersQuery = useQuery({
     queryKey: ["runningBrowsers"],
@@ -159,8 +157,12 @@ export function usePrivacyCleaner() {
     refetchInterval: 5000,
   });
 
+  const activeOperation = useAppStore((s) => s.activeOperation);
+  const runExclusiveOperation = useAppStore((s) => s.runExclusiveOperation);
+
   const scanQuery = useQuery({
     queryKey: ["privacyScan", cookieWhitelist.length],
+    enabled: false,
     queryFn: async (): Promise<PrivacyScanResult> => {
       if (!isTauriRuntime()) {
         return PREVIEW_PRIVACY;
@@ -185,25 +187,27 @@ export function usePrivacyCleaner() {
   }, []);
 
   const rescan = useCallback(async () => {
-    setIsScanning(true);
-    try {
-      if (!isTauriRuntime()) {
-        await new Promise((r) => setTimeout(r, 300));
-        queryClient.setQueryData(["privacyScan", cookieWhitelist.length], PREVIEW_PRIVACY);
-        return;
-      }
-      await queryClient.invalidateQueries({ queryKey: ["privacyScan"] });
-    } finally {
-      setIsScanning(false);
-    }
-  }, [cookieWhitelist.length, queryClient]);
+    await runExclusiveOperation(
+      { id: "privacy_scan", label: "Privacy Scan", route: "/privacy" },
+      async () => {
+        if (!isTauriRuntime()) {
+          await new Promise((r) => setTimeout(r, 300));
+          queryClient.setQueryData(["privacyScan", cookieWhitelist.length], PREVIEW_PRIVACY);
+          return;
+        }
+        const res = await commands.scanPrivacy(cookieWhitelist, protectedPaths);
+        queryClient.setQueryData(["privacyScan", cookieWhitelist.length], res);
+      },
+    );
+  }, [cookieWhitelist, protectedPaths, queryClient, runExclusiveOperation]);
 
   const cleanSelected = useCallback(async (): Promise<CleanPrivacyReport> => {
-    setIsCleaning(true);
-    try {
-      const appFiles = appCaches
-        .filter((cat) => selectedAppIds.includes(cat.category_id))
-        .flatMap((cat) => cat.files);
+    const res = await runExclusiveOperation(
+      { id: "privacy_clean", label: "Privacy Cleaner", route: "/privacy" },
+      async () => {
+        const appFiles = appCaches
+          .filter((cat) => selectedAppIds.includes(cat.category_id))
+          .flatMap((cat) => cat.files);
 
       if (!isTauriRuntime()) {
         await new Promise((r) => setTimeout(r, 300));
@@ -256,11 +260,20 @@ export function usePrivacyCleaner() {
         },
         protectedPaths,
       );
-      await queryClient.invalidateQueries({ queryKey: ["privacyScan"] });
+      const next = await commands.scanPrivacy(cookieWhitelist, protectedPaths);
+      queryClient.setQueryData(["privacyScan", cookieWhitelist.length], next);
       return report;
-    } finally {
-      setIsCleaning(false);
-    }
+      },
+    );
+    return (
+      res ?? {
+        dry_run: false,
+        reclaimed_bytes: 0,
+        cleared_traces: 0,
+        preserved_whitelisted_cookies: 0,
+        batch_id: null,
+      }
+    );
   }, [
     appCaches,
     browsers,
@@ -272,6 +285,7 @@ export function usePrivacyCleaner() {
     cookieWhitelist,
     protectedPaths,
     queryClient,
+    runExclusiveOperation,
     selectedAppIds,
     selectedBrowsers,
   ]);
@@ -312,8 +326,8 @@ export function usePrivacyCleaner() {
     setCleanSessions,
     cleanAutofill,
     setCleanAutofill,
-    isScanning,
-    isCleaning,
+    isScanning: activeOperation?.id === "privacy_scan",
+    isCleaning: activeOperation?.id === "privacy_clean",
     rescan,
     cleanSelected,
     closeRunningBrowsers,

@@ -12,6 +12,7 @@ import {
   EmptyState,
   Grid,
   Modal,
+  OperationProgressBanner,
   ProgressBar,
   Stack,
   Switch,
@@ -43,6 +44,7 @@ export function JunkCleanerPage() {
     isPaused,
     isCleaning,
     progress,
+    cleanProgress,
     batches,
     rescan,
     pauseOrResume,
@@ -164,13 +166,27 @@ export function JunkCleanerPage() {
         </Stack>
       </Stack>
 
-      {isScanning && (
-        <ProgressBar
-          value={progress?.progress_percent ?? 20}
-          indeterminate={!progress}
-          aria-label={t("junk.title")}
-        />
-      )}
+      <OperationProgressBanner
+        visible={isScanning || isCleaning}
+        title={
+          isCleaning
+            ? t("junk.cleaning")
+            : progress?.current_category
+              ? `${t("junk.title")} · ${progress.current_category}`
+              : t("junk.title")
+        }
+        detailPath={isCleaning ? cleanProgress?.current_path : progress?.current_path}
+        statsText={
+          isCleaning
+            ? cleanProgress
+              ? `${(cleanProgress.processed_files ?? 0).toLocaleString()} / ${(cleanProgress.total_files ?? 0).toLocaleString()} · ${formatBytes(cleanProgress.reclaimed_bytes)}`
+              : undefined
+            : progress
+              ? `${(progress.files_found ?? 0).toLocaleString()} files · ${formatBytes(progress.bytes_found)}`
+              : undefined
+        }
+        percent={isCleaning ? cleanProgress?.progress_percent : progress?.progress_percent}
+      />
 
       {diffSummary && (
         <Card className="border-[var(--cp-accent)]/40 bg-[var(--cp-accent-tint)] py-3.5 px-4">

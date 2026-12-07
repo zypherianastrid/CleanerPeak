@@ -18,6 +18,10 @@ export { Grid, type GridProps } from "./Grid";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { Logo, type LogoProps } from "./Logo";
 export { Modal, type ModalProps } from "./Modal";
+export {
+  OperationProgressBanner,
+  type OperationProgressBannerProps,
+} from "./OperationProgressBanner";
 export { PageTransition, type PageTransitionProps } from "./PageTransition";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { ScrollArea, type ScrollAreaProps } from "./ScrollArea";

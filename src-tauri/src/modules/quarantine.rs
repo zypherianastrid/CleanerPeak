@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection};
 
@@ -107,10 +107,80 @@ impl QuarantineStore {
         };
 
         let tx = conn.as_mut().map(|c| c.transaction()).transpose()?;
+        let mut last_progress = Instant::now();
+        let mut pending_recycle: Vec<(usize, PathBuf, u64)> = Vec::with_capacity(64);
+
+        let flush_recycle = |pending: &mut Vec<(usize, PathBuf, u64)>,
+                             outcomes: &mut Vec<CleanFileOutcome>,
+                             processed_count: &mut u64,
+                             failed_count: &mut u64,
+                             reclaimed_bytes: &mut u64| {
+            if pending.is_empty() {
+                return;
+            }
+            let batch_paths: Vec<&Path> = pending.iter().map(|(_, p, _)| p.as_path()).collect();
+            if trash::delete_all(&batch_paths).is_ok() {
+                for (orig_idx, _, actual_size) in pending.drain(..) {
+                    *processed_count += 1;
+                    *reclaimed_bytes = reclaimed_bytes.saturating_add(actual_size);
+                    outcomes.push(CleanFileOutcome {
+                        path: request.files[orig_idx].path.clone(),
+                        size_bytes: actual_size,
+                        status: "recycled".to_string(),
+                        reason: None,
+                    });
+                }
+            } else {
+                for (orig_idx, path, actual_size) in pending.drain(..) {
+                    match trash::delete(&path) {
+                        Ok(()) => {
+                            *processed_count += 1;
+                            *reclaimed_bytes = reclaimed_bytes.saturating_add(actual_size);
+                            outcomes.push(CleanFileOutcome {
+                                path: request.files[orig_idx].path.clone(),
+                                size_bytes: actual_size,
+                                status: "recycled".to_string(),
+                                reason: None,
+                            });
+                        }
+                        Err(err) => {
+                            *failed_count += 1;
+                            outcomes.push(CleanFileOutcome {
+                                path: request.files[orig_idx].path.clone(),
+                                size_bytes: actual_size,
+                                status: "failed".to_string(),
+                                reason: Some(err.to_string()),
+                            });
+                        }
+                    }
+                }
+            }
+        };
 
         for (idx, item) in request.files.iter().enumerate() {
             let src = Path::new(&item.path);
-            if guard.is_protected(src) {
+            let Ok(meta) = std::fs::symlink_metadata(src) else {
+                if guard.is_protected_walk_entry(src, false) {
+                    skipped_count += 1;
+                    outcomes.push(CleanFileOutcome {
+                        path: item.path.clone(),
+                        size_bytes: item.size_bytes,
+                        status: "skipped_protected".to_string(),
+                        reason: Some("Protected system or excluded path".to_string()),
+                    });
+                } else {
+                    skipped_count += 1;
+                    outcomes.push(CleanFileOutcome {
+                        path: item.path.clone(),
+                        size_bytes: item.size_bytes,
+                        status: "skipped_missing".to_string(),
+                        reason: Some("File no longer exists".to_string()),
+                    });
+                }
+                continue;
+            };
+
+            if guard.is_protected_walk_entry(src, meta.file_type().is_symlink()) {
                 skipped_count += 1;
                 outcomes.push(CleanFileOutcome {
                     path: item.path.clone(),
@@ -121,18 +191,7 @@ impl QuarantineStore {
                 continue;
             }
 
-            if !src.exists() {
-                skipped_count += 1;
-                outcomes.push(CleanFileOutcome {
-                    path: item.path.clone(),
-                    size_bytes: item.size_bytes,
-                    status: "skipped_missing".to_string(),
-                    reason: Some("File no longer exists".to_string()),
-                });
-                continue;
-            }
-
-            let actual_size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(item.size_bytes);
+            let actual_size = meta.len();
 
             if request.dry_run {
                 processed_count += 1;
@@ -197,47 +256,49 @@ impl QuarantineStore {
                             }
                         }
                     }
-                    CleanMode::RecycleBin => match trash::delete(src) {
-                        Ok(()) => {
-                            processed_count += 1;
-                            reclaimed_bytes = reclaimed_bytes.saturating_add(actual_size);
-                            outcomes.push(CleanFileOutcome {
-                                path: item.path.clone(),
-                                size_bytes: actual_size,
-                                status: "recycled".to_string(),
-                                reason: None,
-                            });
+                    CleanMode::RecycleBin => {
+                        pending_recycle.push((idx, src.to_path_buf(), actual_size));
+                        if pending_recycle.len() >= 64 {
+                            flush_recycle(
+                                &mut pending_recycle,
+                                &mut outcomes,
+                                &mut processed_count,
+                                &mut failed_count,
+                                &mut reclaimed_bytes,
+                            );
                         }
-                        Err(err) => {
-                            failed_count += 1;
-                            outcomes.push(CleanFileOutcome {
-                                path: item.path.clone(),
-                                size_bytes: actual_size,
-                                status: "failed".to_string(),
-                                reason: Some(err.to_string()),
-                            });
-                        }
-                    },
+                    }
                 }
             }
 
-            let pct = if total_files > 0 {
-                (((idx + 1) as f64 / total_files as f64) * 100.0).min(100.0)
-            } else {
-                100.0
-            };
+            if (idx + 1) % 50 == 0 || last_progress.elapsed() >= Duration::from_millis(60) {
+                last_progress = Instant::now();
+                let pct = if total_files > 0 {
+                    (((idx + 1) as f64 / total_files as f64) * 100.0).min(100.0)
+                } else {
+                    100.0
+                };
 
-            on_progress(CleanProgressEvent {
-                batch_id: batch_id.clone(),
-                phase: TaskPhase::Running,
-                dry_run: request.dry_run,
-                current_path: item.path.clone(),
-                processed_files: processed_count,
-                total_files,
-                reclaimed_bytes,
-                progress_percent: pct,
-            });
+                on_progress(CleanProgressEvent {
+                    batch_id: batch_id.clone(),
+                    phase: TaskPhase::Running,
+                    dry_run: request.dry_run,
+                    current_path: item.path.clone(),
+                    processed_files: processed_count,
+                    total_files,
+                    reclaimed_bytes,
+                    progress_percent: pct,
+                });
+            }
         }
+
+        flush_recycle(
+            &mut pending_recycle,
+            &mut outcomes,
+            &mut processed_count,
+            &mut failed_count,
+            &mut reclaimed_bytes,
+        );
 
         if let Some(transaction) = tx {
             transaction.commit()?;

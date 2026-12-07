@@ -10,6 +10,7 @@ import {
   EmptyState,
   Grid,
   Modal,
+  OperationProgressBanner,
   Skeleton,
   Stack,
   Text,
@@ -31,6 +32,8 @@ export function DuplicatesPage() {
     isLoading,
     isScanning,
     isCleaning,
+    scanProgress,
+    cleanProgress,
     toggleCopy,
     autoSelect,
     rescan,
@@ -84,6 +87,28 @@ export function DuplicatesPage() {
           </Button>
         </Stack>
       </Stack>
+
+      <OperationProgressBanner
+        visible={isScanning || isCleaning}
+        title={
+          isCleaning
+            ? t("duplicates.moveToQuarantine")
+            : `${t("duplicates.title")} · ${stage.replace("_", " ")}`
+        }
+        detailPath={
+          isCleaning
+            ? cleanProgress?.current_path
+            : scanProgress
+              ? `Candidates: ${scanProgress.candidates.toLocaleString()} · Groups: ${scanProgress.groups_found.toLocaleString()}`
+              : undefined
+        }
+        statsText={
+          isCleaning && cleanProgress
+            ? `${(cleanProgress.processed_files ?? 0).toLocaleString()} / ${(cleanProgress.total_files ?? 0).toLocaleString()} · ${formatBytes(cleanProgress.reclaimed_bytes)}`
+            : undefined
+        }
+        percent={isCleaning ? cleanProgress?.progress_percent : undefined}
+      />
 
       {/* Main 2-column grid matching Duplicates.dc.html */}
       <Grid cols={2} gap="lg" className="lg:grid-cols-[1fr_320px] flex-1 min-h-0">

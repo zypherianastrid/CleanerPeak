@@ -32,6 +32,7 @@ export const commands = {
 	restoreRegistryBackup: (backupId: string, options?: InvokeOptions) => __TAURI_INVOKE<RestoreRegistryReport>("restore_registry_backup", { backupId }, options),
 	listDrives: (options?: InvokeOptions) => __TAURI_INVOKE<DriveInfo[]>("list_drives", undefined, options),
 	analyzeDisk: (rootPath: string, maxDepth: number, options?: InvokeOptions) => __TAURI_INVOKE<DiskAnalysisResult>("analyze_disk", { rootPath, maxDepth }, options),
+	scanDiskOptimize: (rootPath: string, forceRescan: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DiskOptimizeReport_Serialize>("scan_disk_optimize", { rootPath, forceRescan }, options),
 	findLargeAndOldFiles: (rootPath: string, minSizeMb: number, minAgeDays: number, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<LargeOldFileItem[]>("find_large_and_old_files", { rootPath, minSizeMb, minAgeDays, exclusions }, options),
 	findEmptyAndBroken: (rootPath: string, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<EmptyOrBrokenItem[]>("find_empty_and_broken", { rootPath, exclusions }, options),
 	deleteEmptyOrBroken: (paths: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("delete_empty_or_broken", { paths, exclusions }, options),
@@ -42,6 +43,7 @@ export const commands = {
 	getCommonFolderPresets: (options?: InvokeOptions) => __TAURI_INVOKE<CommonFolderPreset[]>("get_common_folder_presets", undefined, options),
 	openPathInExplorer: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_path_in_explorer", { path }, options),
 	moveItemsToTrash: (paths: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("move_items_to_trash", { paths, exclusions }, options),
+	permanentDeleteItems: (paths: string[], exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("permanent_delete_items", { paths, exclusions }, options),
 	listStartupEntries: (options?: InvokeOptions) => __TAURI_INVOKE<StartupOverview>("list_startup_entries", undefined, options),
 	toggleStartupEntry: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_startup_entry", { id, enabled }, options),
 	listProcesses: (options?: InvokeOptions) => __TAURI_INVOKE<ProcessOverview>("list_processes", undefined, options),
@@ -53,12 +55,17 @@ export const commands = {
 	checkSoftwareUpdates: (options?: InvokeOptions) => __TAURI_INVOKE<OutdatedApp[]>("check_software_updates", undefined, options),
 	upgradeSoftware: (packageId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("upgrade_software", { packageId }, options),
 	runAppUninstaller: (uninstallString: string, quietUninstallString: string, silent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("run_app_uninstaller", { uninstallString, quietUninstallString, silent }, options),
+	bulkUninstallApps: (targets: BulkUninstallTarget[], silent: boolean, cleanLeftovers: boolean, exclusions: string[], options?: InvokeOptions) => __TAURI_INVOKE<BulkUninstallReport>("bulk_uninstall_apps", { targets, silent, cleanLeftovers, exclusions }, options),
 	upgradeAllSoftware: (packageIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<BatchUpgradeItem[]>("upgrade_all_software", { packageIds }, options),
 	resolveAppIcons: (requests: AppIconRequest[], options?: InvokeOptions) => __TAURI_INVOKE<AppIconEntry[]>("resolve_app_icons", { requests }, options),
 	listServices: (options?: InvokeOptions) => __TAURI_INVOKE<SystemServiceEntry[]>("list_services", undefined, options),
 	setServiceStartMode: (name: string, startMode: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_service_start_mode", { name, startMode }, options),
 	listScheduledTasks: (options?: InvokeOptions) => __TAURI_INVOKE<ScheduledTaskEntry[]>("list_scheduled_tasks", undefined, options),
 	listContextMenuItems: (options?: InvokeOptions) => __TAURI_INVOKE<ContextMenuEntry[]>("list_context_menu_items", undefined, options),
+	scanDrivers: (options?: InvokeOptions) => __TAURI_INVOKE<DriverEntry_Serialize[]>("scan_drivers", undefined, options),
+	installDriverUpdates: (targets: DriverUpdateTarget[], options?: InvokeOptions) => __TAURI_INVOKE<DriverInstallReport>("install_driver_updates", { targets }, options),
+	getDriverSources: (options?: InvokeOptions) => __TAURI_INVOKE<DriverSourcesOverview>("get_driver_sources", undefined, options),
+	openDriverUpdateSettings: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_driver_update_settings", undefined, options),
 	getLiveSystemSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<LiveSystemSnapshot_Serialize>("get_live_system_snapshot", undefined, options),
 	listNetworkProcesses: (options?: InvokeOptions) => __TAURI_INVOKE<NetworkProcessStat[]>("list_network_processes", undefined, options),
 	listSmartDrives: (options?: InvokeOptions) => __TAURI_INVOKE<SmartDriveHealth_Serialize[]>("list_smart_drives", undefined, options),
@@ -86,6 +93,7 @@ export const commands = {
 export const events = {
 	cleanProgressEvent: makeEvent<CleanProgressEvent, CleanProgressEvent>("clean-progress-event"),
 	duplicateScanProgressEvent: makeEvent<DuplicateScanProgressEvent, DuplicateScanProgressEvent>("duplicate-scan-progress-event"),
+	operationProgressEvent: makeEvent<OperationProgressEvent, OperationProgressEvent>("operation-progress-event"),
 	scanProgressEvent: makeEvent<ScanProgressEvent, ScanProgressEvent>("scan-progress-event"),
 };
 
@@ -139,6 +147,29 @@ export type BrowserScanSummary = {
 	autofill_count: number,
 	cache_files: ScannedFileItem[],
 	trace_files: ScannedFileItem[],
+};
+
+export type BulkUninstallItemResult = {
+	id: string,
+	name: string,
+	success: boolean,
+	message: string,
+	leftovers_cleaned: number,
+};
+
+export type BulkUninstallReport = {
+	succeeded: number,
+	failed: number,
+	leftovers_cleaned: number,
+	results: BulkUninstallItemResult[],
+};
+
+export type BulkUninstallTarget = {
+	id: string,
+	name: string,
+	uninstall_string: string,
+	quiet_uninstall_string: string,
+	install_location: string,
 };
 
 export type CategoryScanSummary = {
@@ -318,6 +349,20 @@ export type DiskAnalysisResult = {
 	largest_folders: LargestFolderEntry[],
 };
 
+export type DiskOptimizeReport = DiskOptimizeReport_Serialize | DiskOptimizeReport_Deserialize;
+
+export type DiskOptimizeReport_Deserialize = {
+	analysis: DiskAnalysisResult,
+	folder: FolderSizeReport_Deserialize,
+	from_cache: boolean,
+};
+
+export type DiskOptimizeReport_Serialize = {
+	analysis: DiskAnalysisResult,
+	folder: FolderSizeReport_Serialize,
+	from_cache: boolean,
+};
+
 export type DiskTreeNode = {
 	name: string,
 	path: string,
@@ -333,6 +378,102 @@ export type DriveInfo = {
 	total_bytes: number | null,
 	available_bytes: number | null,
 	used_bytes: number | null,
+};
+
+export type DriverEntry = DriverEntry_Serialize | DriverEntry_Deserialize;
+
+export type DriverEntry_Deserialize = {
+	id: string,
+	device_name: string,
+	provider: string,
+	driver_version: string,
+	driver_date: string,
+	device_class: string,
+	inf_name: string,
+	status: string,
+	hardware_id: string,
+	available_version?: string | null,
+	available_date?: string | null,
+	download_size_bytes?: number | null,
+	update_source?: string | null,
+	update_id?: string | null,
+	source_priority?: number | null,
+	source_url?: string | null,
+	vendor_portal_url?: string | null,
+	supported_os?: string | null,
+	validation_status?: string | null,
+	sha256?: string | null,
+	signature_status?: string | null,
+};
+
+export type DriverEntry_Serialize = {
+	id: string,
+	device_name: string,
+	provider: string,
+	driver_version: string,
+	driver_date: string,
+	device_class: string,
+	inf_name: string,
+	status: string,
+	hardware_id: string,
+	available_version: string | null,
+	available_date: string | null,
+	download_size_bytes: number | null,
+	update_source: string | null,
+	update_id: string | null,
+	source_priority: number | null,
+	source_url: string | null,
+	vendor_portal_url: string | null,
+	supported_os: string | null,
+	validation_status: string | null,
+	sha256: string | null,
+	signature_status: string | null,
+};
+
+export type DriverInstallItemResult = {
+	id: string,
+	device_name: string,
+	success: boolean,
+	reboot_required: boolean,
+	message: string,
+};
+
+export type DriverInstallReport = {
+	succeeded: number,
+	failed: number,
+	reboot_required: boolean,
+	results: DriverInstallItemResult[],
+};
+
+export type DriverSourceDescriptor = {
+	priority: number,
+	name: string,
+	category: string,
+	usage: string,
+	url: string,
+};
+
+export type DriverSourcesOverview = {
+	detected_oem: string,
+	detected_model: string,
+	priorities: DriverSourceDescriptor[],
+	chip_vendors: DriverVendorEntry[],
+	oem_vendors: DriverVendorEntry[],
+};
+
+export type DriverUpdateTarget = {
+	id: string,
+	device_name: string,
+	hardware_id: string,
+	update_source: string,
+	update_id: string,
+};
+
+export type DriverVendorEntry = {
+	name: string,
+	kind: string,
+	device_types: string,
+	url: string,
 };
 
 export type DuplicateCopy = {
@@ -567,6 +708,16 @@ export type NetworkProcessStat = {
 	rx_bytes_per_sec: number | null,
 	tx_bytes_per_sec: number | null,
 	active_connections: number,
+};
+
+export type OperationProgressEvent = {
+	operation: string,
+	phase: string,
+	current_path: string,
+	processed: number | null,
+	total: number | null,
+	bytes_processed: number | null,
+	progress_percent: number | null,
 };
 
 export type OutdatedApp = {
